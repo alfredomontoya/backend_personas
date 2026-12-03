@@ -2,7 +2,9 @@
 
 namespace App\Http\Responses;
 
+use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Resources\Json\JsonResource;
 
 final class ApiResponse
 {
@@ -40,10 +42,10 @@ final class ApiResponse
     }
 
     /**
-     * @param  class-string<\Illuminate\Http\Resources\Json\JsonResource>  $resource
+     * @param  class-string<JsonResource>  $resource
      */
     public static function paginated(
-        \Illuminate\Contracts\Pagination\LengthAwarePaginator $paginator,
+        LengthAwarePaginator $paginator,
         string $resource,
         string $message = 'OK'
     ): JsonResponse {

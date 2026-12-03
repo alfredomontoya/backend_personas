@@ -60,6 +60,8 @@ GRANT SELECT, INSERT, UPDATE, DELETE, REFERENCES
 CREATE USER 'personas_migrator'@'localhost' IDENTIFIED BY '<password>';
 GRANT ALL PRIVILEGES ON backend_personas.* TO 'personas_migrator'@'localhost';
 GRANT ALL PRIVILEGES ON backend_personas_test.* TO 'personas_migrator'@'localhost';
+-- Solo si usará pruebas en paralelo (crea backend_personas_test_test_1, _test_2, ...)
+GRANT ALL PRIVILEGES ON `backend\_personas\_test%`.* TO 'personas_migrator'@'localhost';
 
 FLUSH PRIVILEGES;
 ```
@@ -360,10 +362,14 @@ Si necesita exponerlas, active `API_DOCS_ENABLED=true` y defina `API_DOCS_USERNA
 ```bash
 php artisan test
 php artisan test --filter=ImportacionTest
+php artisan test --parallel --processes=2
 vendor/bin/pint --test
 ```
 
 Los tests usan `backend_personas_test` con el usuario `personas_migrator` (ver `phpunit.xml`) y `RefreshDatabase`.
+
+- **Pruebas en paralelo:** requieren el grant sobre `backend_personas_test%` mostrado en la sección 2.1, porque ParaTest crea una base por proceso (`backend_personas_test_test_1`, etc.). Resultado verificado: `93 tests, 402 assertions`.
+- **Cobertura:** `php artisan test --coverage` requiere Xdebug o PCOV instalados; si no están disponibles, Laravel responde `Code coverage driver not available`. La suite funcional no depende de la cobertura.
 
 ---
 

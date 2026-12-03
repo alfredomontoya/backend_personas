@@ -442,14 +442,16 @@ PLAN.md
 - Normalización verificada: `José ÁLVAREZ Méndez` → `jose alvarez mendez`; CI `0012345` conserva ceros y complemento `1A`.
 - **Corrección aplicada:** el modelo `TelegramUsuarioAutorizado` necesita `$table = 'telegram_usuarios_autorizados'` (el nombre plural derivado automáticamente no coincidía).
 
-### Credenciales iniciales de desarrollo (NO versionar; ya están en `.env`)
-| Uso | Email | Contraseña |
+### Credenciales de desarrollo (sin valores en el repositorio)
+| Uso | Identificador | Contraseña |
 |---|---|---|
-| Administrador | `admin@local` | `fb8d272cc3684deeb855884500b35e89` |
-| Usuario normal (solo búsquedas) | `usuario@local` | `5a548d9d661b4fb580e7181516082957` |
+| Administrador | `admin@local` | definida en `.env` (`ADMIN_INITIAL_PASSWORD`) |
+| Usuario normal (solo búsquedas) | `usuario@local` | definida en `.env` (`CONSULTA_INITIAL_PASSWORD`) |
 | Usuarios Telegram autorizados | IDs `100200300`, `100200301`, `100200302` | — |
-| MySQL runtime | `personas_app` | ver `.env` |
-| MySQL migraciones | `personas_migrator` | ver `.env` |
+| MySQL runtime | `personas_app` | ver `.env` (`DB_PASSWORD`) |
+| MySQL migraciones | `personas_migrator` | ver `.env` (`MIGRATOR_DB_PASSWORD`) |
+
+> Las contraseñas nunca se documentan ni se versionan. Si un valor estuvo expuesto en el historial de Git, debe rotarse.
 
 ### Fase 2 — COMPLETADA
 - **Autenticación por token** (`POST /api/v1/auth/token`): valida email/password con `Hash::check`, usuario `activo`, y emite token Sanctum con las abilities del rol. Respuesta genérica `401` ante credenciales inválidas (no revela si el correo existe).
@@ -554,5 +556,29 @@ PLAN.md
 - **Variables nuevas** en `.env.example`: `API_DOCS_ENABLED`, `API_DOCS_USERNAME`, `API_DOCS_PASSWORD`.
 - **Pruebas**: `php artisan test` → **91 tests, 394 assertions, 0 fallos** (4 nuevas de documentación: UI, contrato, gating `404` y HTTP Basic). `vendor/bin/pint --test` → **passed**.
 
+### Fase 7 — COMPLETADA
+- **Suite completa**: `php artisan test` → **93 tests, 402 assertions, 0 fallos**. Incluye la suite de las fases 1–6 más 2 pruebas nuevas de rendimiento.
+- **Ejecución en paralelo**: se añadió `brianium/paratest` como dependencia de desarrollo y se otorgó al usuario de pruebas el grant sobre `backend_personas_test%` (ParaTest crea `backend_personas_test_test_1`, `_test_2`, etc.). `php artisan test --parallel --processes=2` → **93 tests, 402 assertions, 0 fallos**.
+- **Cobertura**: `php artisan test --coverage` → `Code coverage driver not available` (no hay Xdebug ni PCOV instalados). Queda documentado en `README.md`; no se inventa un porcentaje.
+- **N+1**:
+  - `tests/Feature/Calidad/RendimientoConsultasTest.php` verifica por conteo de consultas que el listado de personas usa eager loading (`<= 6` consultas incluyendo token, usuario, `last_used_at`, count y edificios) y que la búsqueda Telegram usa `<= 4` (count, select con edificio e insert del log).
+  - Resultado real: **2 tests, 8 assertions, 0 fallos**.
+- **Pint**: `vendor/bin/pint --test` → **passed** tras corregir `ApiResponse.php`, `bootstrap/app.php` y `BusquedaPersonaTest.php` (`fully_qualified_strict_types`, `ordered_imports`, operadores).
+- **Smoke test HTTP real** (servidor PHP en `127.0.0.1:8099`, BD de desarrollo, `curl.exe`):
+  - `GET /api/v1/health` → `200`; `GET /personas` sin token → `401`.
+  - Token admin → `200` con 7 abilities; `/auth/me` → `200`; listados de personas, edificios, auditoría y notificaciones → `200`.
+  - `POST /personas` → `201`; `PATCH` → `200` (`tipo=CONTRATO`, `puesto=QA SENIOR`); filtro por CI → `200`; `DELETE` → `204`; lectura posterior → `404`.
+  - Token `consulta` → `200` con 2 abilities; `POST /personas` con ese token → `403`.
+  - Búsqueda Telegram con token del bot y usuario autorizado → `200`; usuario no autorizado, token admin o cabecera ausente → `403`.
+  - Importación CSV real → `202`; worker → `completada` (3 filas, 1 insertada, 2 con error, 2 errores registrados); reimportación idéntica → `422`.
+  - Cabeceras verificadas: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, CSP.
+- **Revisión de seguridad**:
+  - `git grep` de claves/patrones y de las contraseñas de desarrollo: se encontraron las contraseñas en `PLAN.md`; **se eliminaron del documento**.
+  - Como esas contraseñas ya estaban en el historial de Git, **se rotaron** las de `admin@local` y `usuario@local`; los nuevos valores quedaron solo en `.env` (ignorado por Git) y se volvió a ejecutar el smoke test con ellos.
+  - `.env` está ignorado; solo se versiona `.env.example` sin valores.
+  - `personas_app` no puede ejecutar DDL: `CREATE TABLE` → acceso denegado (`1142`); sus grants son solo DML sobre `backend_personas`.
+  - `APP_ENV=local` y `APP_DEBUG=true` en desarrollo; el checklist de producción exige `APP_DEBUG=false`.
+  - CORS con orígenes explícitos y `supports_credentials=false`; headers de seguridad activos.
+
 ### Próximo paso
-Fase 7 — pruebas y calidad: cobertura o ejecución paralela, revisión de N+1 en búsqueda/listados, smoke test manual con `curl` reales, `git grep` de secretos, revisión de `APP_DEBUG`, CORS, cabeceras y permisos MySQL.
+Fase 8 — cierre y entrega: informe final, checklist de despliegue y tag `v1.0.0`.

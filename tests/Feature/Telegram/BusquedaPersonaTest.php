@@ -5,6 +5,7 @@ namespace Tests\Feature\Telegram;
 use App\Enums\Rol;
 use App\Models\Edificio;
 use App\Models\Persona;
+use App\Models\TelegramConsulta;
 use App\Models\TelegramUsuarioAutorizado;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -187,7 +188,7 @@ class BusquedaPersonaTest extends TestCase
             'resultados' => 1,
         ]);
 
-        $consulta = \App\Models\TelegramConsulta::query()->firstOrFail();
+        $consulta = TelegramConsulta::query()->firstOrFail();
 
         $this->assertSame($this->bot->tokens()->first()->id, $consulta->personal_access_token_id);
     }
