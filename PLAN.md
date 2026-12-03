@@ -427,6 +427,7 @@ PLAN.md
 - `php artisan migrate --database=migrator --force`: 4 migraciones base OK.
 - `phpunit.xml`: `DB_CONNECTION=migrator`, `DB_DATABASE=backend_personas_test`.
 - `php artisan test`: **2 tests, 2 assertions, 0 fallos** (tests iniciales del esqueleto).
+- `GET /api/v1/health`: verificado con servidor HTTP real → `200` y `{"success":true,"message":"API disponible","data":{"status":"ok"}}`.
 
 ### Fase 1 — COMPLETADA
 - 8 migraciones nuevas aplicadas: `edificios`, `personas`, `auditoria_personas`, `notificaciones`, `telegram_usuarios_autorizados`, `telegram_consultas`, `importaciones`, `importacion_errores`. Todas InnoDB.
