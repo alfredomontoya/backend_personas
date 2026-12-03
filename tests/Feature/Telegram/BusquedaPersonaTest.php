@@ -146,6 +146,16 @@ class BusquedaPersonaTest extends TestCase
         $this->assertArrayNotHasKey('fecha_nacimiento', $response->json('data.0'));
     }
 
+    public function test_sin_resultados_devuelve_lista_vacia(): void
+    {
+        $this->buscar(['q' => 'inexistente'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('total', 0)
+            ->assertJsonPath('message', 'No se encontraron coincidencias')
+            ->assertJsonCount(0, 'data');
+    }
+
     public function test_pagina_los_resultados_y_limita_per_page(): void
     {
         foreach (range(1, 5) as $indice) {
@@ -202,5 +212,14 @@ class BusquedaPersonaTest extends TestCase
     public function test_un_usuario_telegram_no_autorizado_recibe_403(): void
     {
         $this->buscar(['q' => 'montoya'], '999999999')->assertStatus(403);
+    }
+
+    public function test_el_rate_limit_del_bot_responde_429(): void
+    {
+        for ($intento = 0; $intento < 60; $intento++) {
+            $this->buscar(['q' => 'sin coincidencias'])->assertOk();
+        }
+
+        $this->buscar(['q' => 'sin coincidencias'])->assertStatus(429);
     }
 }

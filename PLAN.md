@@ -505,7 +505,7 @@ PLAN.md
 - **Contrato de respuesta**: `success`, `message`, `total`, `data` y `pagination` (`current_page`, `last_page`, `per_page`). `data` expone solo `id`, `ci`, `nombre`, `edificio`, `tipo` y `puesto`; **sin `fecha_nacimiento`**.
 - **Log del bot**: cada consulta se inserta en `telegram_consultas` (`telegram_user_id`, token, término, resultados, IP). Si el log falla, se registra un warning y no se bloquea la respuesta.
 - **Seguridad**: exige token de servicio con `telegram:search`, usuario de Telegram autorizado (`X-Telegram-User-Id`) y rate limit propio; token admin/consulta y usuario no autorizado reciben `403`.
-- **Pruebas**: `php artisan test` → **72 tests, 244 assertions, 0 fallos** (13 nuevas de búsqueda: CI exacto/parcial/complemento, nombre completo/parcial, AND de tokens, acentos, inactivos, contrato sin fecha, paginación, log, validación y autorización).
+- **Pruebas**: `php artisan test` → **74 tests, 310 assertions, 0 fallos** (15 nuevas de búsqueda: CI exacto/parcial/complemento, nombre completo/parcial, AND de tokens, acentos, inactivos, contrato sin fecha, sin resultados, paginación, log, validación, autorización y rate limit `429`).
 - **Verificación HTTP real** (BD de desarrollo, token de servicio real):
   - `q=4725253` → 1 resultado, campos `id, ci, nombre, edificio, tipo, puesto`.
   - `q=jose alvarez` → coincidencias por nombre sin tildes.
