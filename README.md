@@ -5,6 +5,7 @@ API REST en **Laravel 13** para registrar, consultar, buscar e importar personas
 - Documentación interactiva: `GET /docs/api` (Swagger UI).
 - Contrato OpenAPI 3.1: `GET /docs/openapi.yaml`.
 - Ejemplos con `curl`: [API_EXAMPLES.md](API_EXAMPLES.md).
+- Colección HTTP para VS Code REST Client: [app.http](app.http).
 - Modelo de seguridad: [SECURITY.md](SECURITY.md).
 - Decisiones técnicas: [docs/DECISIONES.md](docs/DECISIONES.md).
 - Informe final: [docs/INFORME.md](docs/INFORME.md).
@@ -356,6 +357,21 @@ API_DOCS_ENABLED=false
 ```
 
 Si necesita exponerlas, active `API_DOCS_ENABLED=true` y defina `API_DOCS_USERNAME` y `API_DOCS_PASSWORD` para exigir HTTP Basic.
+
+### Colección `app.http`
+
+El archivo [`app.http`](app.http) contiene todos los endpoints ordenados por flujo (salud, autenticación, personas, edificios, bot, importaciones, auditoría, notificaciones y errores) para usarlo con la extensión **REST Client** de VS Code:
+
+1. `php artisan serve`
+2. Ejecutar el bloque `Login admin` (guarda el token en `{{adminToken}}`).
+3. Ejecutar `Crear persona` antes de las operaciones por ID.
+4. Para el bot, emitir el token y pegarlo en `@botToken`:
+
+```bash
+php artisan app:issue-token bot-telegram@local "app-http-bot" --ability=telegram:search
+```
+
+Las contraseñas se leen de `.env` con `{{$dotenv ADMIN_INITIAL_PASSWORD}}` y `{{$dotenv CONSULTA_INITIAL_PASSWORD}}`; no se versionan valores reales. Los CSV de ejemplo para importar están en `docs/ejemplos/`.
 
 ---
 

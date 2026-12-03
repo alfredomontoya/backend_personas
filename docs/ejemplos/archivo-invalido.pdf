@@ -1,0 +1,2 @@
+Este archivo simula un PDF inválido para probar la validación de importaciones.
+No es un PDF real: solo sirve para comprobar que la API rechaza extensiones no permitidas.
