@@ -493,5 +493,25 @@ PLAN.md
 - **Pruebas**: `php artisan test` → **59 tests, 198 assertions, 0 fallos**.
 - **Verificación HTTP real** (servidor PHP, BD de desarrollo): creación `201`, actualización, auditoría con `creado`+`actualizado`, notificaciones `registro`+`edicion`, marcado como leída y `DELETE 204` con `404` posterior.
 
+### Fase 4 — COMPLETADA
+- **Endpoint del bot**: `GET /api/v1/telegram/personas/buscar` en `Api\V1\Telegram\PersonaController`, separado del CRUD administrativo.
+- **Parámetros**: `q` obligatorio (2–100 caracteres, espacios colapsados), `per_page` 1–10 y `page` ≥ 1; `per_page > 10` → `422`.
+- **Modos de búsqueda** implementados en `BusquedaPersonaService`:
+  - CI exacto con o sin complemento (`4725253`, `4725253-1A`, `4725253 1A`).
+  - CI parcial por prefijo (`LIKE 'q%'`, apoyado por índice).
+  - Nombre completo y parte del nombre sobre `nombre_normalizado`, exigiendo **todos** los tokens (AND), sin distinguir mayúsculas ni tildes.
+- **Orden**: CI exacto → nombre completo exacto → resto por `nombre`.
+- **Alcance**: solo `activo = true` y no eliminados; `edificio` precargado (`with('edificio:id,nombre')`) para evitar N+1.
+- **Contrato de respuesta**: `success`, `message`, `total`, `data` y `pagination` (`current_page`, `last_page`, `per_page`). `data` expone solo `id`, `ci`, `nombre`, `edificio`, `tipo` y `puesto`; **sin `fecha_nacimiento`**.
+- **Log del bot**: cada consulta se inserta en `telegram_consultas` (`telegram_user_id`, token, término, resultados, IP). Si el log falla, se registra un warning y no se bloquea la respuesta.
+- **Seguridad**: exige token de servicio con `telegram:search`, usuario de Telegram autorizado (`X-Telegram-User-Id`) y rate limit propio; token admin/consulta y usuario no autorizado reciben `403`.
+- **Pruebas**: `php artisan test` → **72 tests, 244 assertions, 0 fallos** (13 nuevas de búsqueda: CI exacto/parcial/complemento, nombre completo/parcial, AND de tokens, acentos, inactivos, contrato sin fecha, paginación, log, validación y autorización).
+- **Verificación HTTP real** (BD de desarrollo, token de servicio real):
+  - `q=4725253` → 1 resultado, campos `id, ci, nombre, edificio, tipo, puesto`.
+  - `q=jose alvarez` → coincidencias por nombre sin tildes.
+  - `q=montoya&per_page=1&page=1` → paginación correcta (`1/3`).
+  - `per_page=11` → `422`; sin `X-Telegram-User-Id` → `403`.
+  - `telegram_consultas` registró `4725253`, `jose alvarez` y `montoya` con usuario `100200300` y token asociado.
+
 ### Próximo paso
-Fase 4 — búsqueda especializada para Telegram: `BusquedaPersonaService`, prioridad CI exacto → CI parcial → nombre completo/parcial, exclusión de inactivos, contrato de respuesta del bot, log en `telegram_consultas` y pruebas de acentos/mayúsculas/paginación.
+Fase 5 — importación XLSX/CSV: `POST /api/v1/importaciones` multipart, Job en cola, validación por fila, upsert por `(ci, complemento)`, errores en `importacion_errores`, resumen con hash y consulta de estado.

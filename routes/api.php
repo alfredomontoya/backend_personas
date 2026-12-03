@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\EdificioController;
 use App\Http\Controllers\Api\V1\NotificacionController;
 use App\Http\Controllers\Api\V1\PersonaController;
+use App\Http\Controllers\Api\V1\Telegram\PersonaController as TelegramPersonaController;
 use Illuminate\Support\Facades\Route;
 
 $health = fn () => response()->json([
@@ -61,5 +62,14 @@ Route::prefix('v1')->group(function () use ($health): void {
             Route::get('/notificaciones', [NotificacionController::class, 'index']);
             Route::patch('/notificaciones/{notificacion}/leida', [NotificacionController::class, 'marcarLeida']);
         });
+
+        // Búsqueda del bot: token de servicio, usuario Telegram autorizado y rate limit propio.
+        Route::middleware([
+            'auth:sanctum',
+            'abilities:telegram:search',
+            'telegram.signature',
+            'telegram.allowed',
+            'throttle:telegram',
+        ])->get('/telegram/personas/buscar', [TelegramPersonaController::class, 'buscar']);
     });
 });
