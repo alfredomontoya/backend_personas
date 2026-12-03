@@ -1,6 +1,10 @@
 <?php
 
+use App\Http\Controllers\Api\V1\AuditoriaController;
 use App\Http\Controllers\Api\V1\AuthController;
+use App\Http\Controllers\Api\V1\EdificioController;
+use App\Http\Controllers\Api\V1\NotificacionController;
+use App\Http\Controllers\Api\V1\PersonaController;
 use Illuminate\Support\Facades\Route;
 
 $health = fn () => response()->json([
@@ -20,5 +24,42 @@ Route::prefix('v1')->group(function () use ($health): void {
     Route::middleware('auth:sanctum')->group(function (): void {
         Route::get('/auth/me', [AuthController::class, 'me'])->middleware('throttle:admin');
         Route::post('/auth/logout', [AuthController::class, 'logout'])->middleware('throttle:admin');
+
+        // Personas: lectura (admin y consulta).
+        Route::middleware(['abilities:personas:read', 'throttle:normal'])->group(function (): void {
+            Route::get('/personas', [PersonaController::class, 'index']);
+            Route::get('/personas/{persona}', [PersonaController::class, 'show']);
+        });
+
+        // Personas: escritura (solo admin).
+        Route::middleware(['abilities:personas:write', 'throttle:admin'])->group(function (): void {
+            Route::post('/personas', [PersonaController::class, 'store']);
+            Route::put('/personas/{persona}', [PersonaController::class, 'update']);
+            Route::patch('/personas/{persona}', [PersonaController::class, 'update']);
+            Route::delete('/personas/{persona}', [PersonaController::class, 'destroy']);
+        });
+
+        // Edificios: lectura (admin y consulta).
+        Route::middleware(['abilities:edificios:read', 'throttle:normal'])->group(function (): void {
+            Route::get('/edificios', [EdificioController::class, 'index']);
+            Route::get('/edificios/{edificio}', [EdificioController::class, 'show']);
+        });
+
+        // Edificios: escritura (solo admin).
+        Route::middleware(['abilities:edificios:write', 'throttle:admin'])->group(function (): void {
+            Route::post('/edificios', [EdificioController::class, 'store']);
+            Route::put('/edificios/{edificio}', [EdificioController::class, 'update']);
+            Route::patch('/edificios/{edificio}', [EdificioController::class, 'update']);
+            Route::delete('/edificios/{edificio}', [EdificioController::class, 'destroy']);
+        });
+
+        // Auditoría y notificaciones: solo administradores.
+        Route::get('/auditoria', [AuditoriaController::class, 'index'])
+            ->middleware(['abilities:auditoria:read', 'throttle:admin']);
+
+        Route::middleware(['abilities:notificaciones:read', 'throttle:admin'])->group(function (): void {
+            Route::get('/notificaciones', [NotificacionController::class, 'index']);
+            Route::patch('/notificaciones/{notificacion}/leida', [NotificacionController::class, 'marcarLeida']);
+        });
     });
 });

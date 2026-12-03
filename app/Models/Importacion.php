@@ -9,6 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Importacion extends Model
 {
+    protected $table = 'importaciones';
+
     protected $fillable = [
         'user_id',
         'archivo_nombre',

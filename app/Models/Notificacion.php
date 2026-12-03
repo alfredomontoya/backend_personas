@@ -8,6 +8,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Notificacion extends Model
 {
+    protected $table = 'notificaciones';
+
     protected $fillable = [
         'persona_id',
         'user_id',

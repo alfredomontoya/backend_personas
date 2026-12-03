@@ -474,5 +474,24 @@ PLAN.md
 - **Configuración sin secretos en código**: vigencia de tokens movida a `config/tokens.php` (usa `.env`) para no depender de `env()` con configuración cacheada.
 - **Pruebas**: `php artisan test` → **26 tests, 75 assertions, 0 fallos** (auth, abilities admin/consulta, Telegram autorizado/no autorizado, firma HMAC válida/inválida/expirada, rate limit).
 
+### Fase 3 — COMPLETADA
+- **CRUD de personas**: `GET/POST /api/v1/personas`, `GET/PUT/PATCH/DELETE /api/v1/personas/{persona}`.
+  - `PUT` reemplaza campos opcionales (`fecha_nacimiento`, `edificio_id`, `puesto` a `null`); `PATCH` valida solo lo enviado.
+  - `DELETE` marca `activo=false`, aplica `SoftDelete` y conserva la auditoría.
+  - Paginación con `meta` (`current_page`, `per_page`, `total`, `last_page`); `per_page` limitado a 100.
+  - Filtros: `ci` (prefijo), `nombre` (multi-token, sin tildes), `edificio_id`, `tipo`, `activo`; orden por whitelist.
+- **CRUD de edificios**: `GET/POST /api/v1/edificios`, `GET/PUT/PATCH/DELETE /api/v1/edificios/{edificio}`; nombre normalizado a mayúsculas y único; listado con `personas_count`.
+- **Validación** con Form Requests: CI numérico con ceros preservados, unicidad compuesta `(ci, ci_complemento)` (incluye eliminados lógicos), complemento alfanumérico, `tipo` ITEM/CONTRATO, fechas y edificio existente.
+- **Autorización en profundidad**: middleware `abilities` + Policies (`PersonaPolicy`, `EdificioPolicy`) con `tokenCan`. Verificado: `consulta` y bot reciben `403`; un token reducido de admin solo lee.
+- **Auditoría** (`GET /api/v1/auditoria`, solo `auditoria:read`): una fila por mutación con snapshot anterior/nuevo, diff, usuario, IP y user-agent; filtros por `persona_id`, `user_id`, `accion`, rango de fechas.
+- **Notificaciones** (`GET /api/v1/notificaciones`, `PATCH /api/v1/notificaciones/{id}/leida`, solo `notificaciones:read`): se generan en registro, edición, desactivación y eliminación; filtros por `tipo`, `leida`, `persona_id` y fechas.
+- **Transacciones**: cada mutación de persona + auditoría + notificación es atómica. Duplicados de CI concurrentes se traducen a `422` (`QueryException 23000`).
+- **Correcciones detectadas y aplicadas**:
+  - `Notificacion` e `Importacion` requieren `$table` explícita (`notificaciones`, `importaciones`); la pluralización automática generaba nombres incorrectos.
+  - Bug en el ordenamiento: `in_array($filtros['sort'] ?? ...) ? $filtros['sort']` accedía a una clave inexistente. Corregido en los 4 servicios.
+  - Los filtros booleanos de query (`activo=false`, `leida=false`) se normalizan antes de validar, porque la regla `boolean` no acepta los strings `"true"/"false"`.
+- **Pruebas**: `php artisan test` → **59 tests, 198 assertions, 0 fallos**.
+- **Verificación HTTP real** (servidor PHP, BD de desarrollo): creación `201`, actualización, auditoría con `creado`+`actualizado`, notificaciones `registro`+`edicion`, marcado como leída y `DELETE 204` con `404` posterior.
+
 ### Próximo paso
-Fase 3 — dominio de personas y edificios: Form Requests, Policies, servicios de aplicación, CRUD admin, búsqueda para `consulta`, auditoría y notificaciones de registro/edición, con pruebas de autorización cruzada sobre endpoints reales.
+Fase 4 — búsqueda especializada para Telegram: `BusquedaPersonaService`, prioridad CI exacto → CI parcial → nombre completo/parcial, exclusión de inactivos, contrato de respuesta del bot, log en `telegram_consultas` y pruebas de acentos/mayúsculas/paginación.
