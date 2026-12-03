@@ -580,5 +580,12 @@ PLAN.md
   - `APP_ENV=local` y `APP_DEBUG=true` en desarrollo; el checklist de producción exige `APP_DEBUG=false`.
   - CORS con orígenes explícitos y `supports_credentials=false`; headers de seguridad activos.
 
-### Próximo paso
-Fase 8 — cierre y entrega: informe final, checklist de despliegue y tag `v1.0.0`.
+### Fase 8 — COMPLETADA
+- **Informe final**: `docs/INFORME.md` con resumen ejecutivo, alcance, 24 rutas API, matriz de permisos, resultados reales de pruebas, seguridad, decisiones, limitaciones y entregables.
+- **Checklist de despliegue**: `docs/DESPLIEGUE.md` con requisitos, creación de usuarios MySQL, variables de producción, migraciones, cachés, worker/scheduler, servidor web, verificación posterior, respaldos y rollback.
+- **Documentación enlazada** desde `README.md` (informe y checklist).
+- **Verificación final**: `php artisan test` → **93 tests, 402 assertions, 0 fallos**; `vendor/bin/pint --test` → **passed**; OpenAPI válido con `@redocly/cli`; smoke test HTTP real en verde.
+- **Commit final** con mensaje convencional y tag **`v1.0.0`**.
+
+### Estado del plan
+Todas las fases (0–8) están completadas. El estado real y las evidencias de ejecución quedaron registrados en este documento y en `docs/INFORME.md`.

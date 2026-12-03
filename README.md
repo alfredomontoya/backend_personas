@@ -7,6 +7,8 @@ API REST en **Laravel 13** para registrar, consultar, buscar e importar personas
 - Ejemplos con `curl`: [API_EXAMPLES.md](API_EXAMPLES.md).
 - Modelo de seguridad: [SECURITY.md](SECURITY.md).
 - Decisiones técnicas: [docs/DECISIONES.md](docs/DECISIONES.md).
+- Informe final: [docs/INFORME.md](docs/INFORME.md).
+- Checklist de despliegue: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
 
 ---
 
