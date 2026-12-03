@@ -540,5 +540,19 @@ PLAN.md
   - `GET /api/v1/importaciones` y `GET /api/v1/importaciones/1` devolvieron estado y errores.
   - Reintento del mismo archivo → `422`.
 
+### Fase 6 — COMPLETADA
+- **README.md**: requisitos, instalación, creación de bases y usuarios MySQL (`personas_app`/`personas_migrator`), variables de entorno, seeders, ejecución de API y worker, autenticación, roles/abilities, tabla de endpoints, filtros/paginación, CI y complemento, búsqueda Telegram, importación, códigos HTTP/errores, documentación, pruebas y operación.
+- **API_EXAMPLES.md**: ejemplos `curl` para health, token (incluidas abilities limitadas), me/logout, CRUD de personas y edificios, búsqueda Telegram (con y sin HMAC), importación, auditoría, notificaciones y casos `401`, `403`, `404`, `405`, `422` y `429`.
+- **OpenAPI/Swagger**:
+  - `docs/openapi.yaml` en **OpenAPI 3.1** con las 24 rutas, esquemas de request/response, seguridad Bearer, roles, rate limits y errores.
+  - Swagger UI en `GET /docs/api`; contrato en `GET /docs/openapi.yaml`.
+  - `DocumentationController` aplica `API_DOCS_ENABLED` (habilitado por defecto fuera de producción) y HTTP Basic opcional con `API_DOCS_USERNAME`/`API_DOCS_PASSWORD`.
+  - **Validación real**: `npx @redocly/cli lint docs/openapi.yaml` → contrato válido, **0 warnings**.
+  - **Verificación HTTP real**: `/docs/api` → `200` y contiene `SwaggerUIBundle` apuntando al YAML; `/docs/openapi.yaml` → `200` con `openapi: 3.1.0`; con `API_DOCS_ENABLED=false` ambas rutas → `404`.
+- **SECURITY.md**: modelo de tokens, TTL por rol, rotación, mínimo privilegio, contraseñas y secretos, HMAC de Telegram, retención de datos, rate limits, red/CORS/headers, separación de usuarios MySQL, protección de la documentación y monitoreo.
+- **docs/DECISIONES.md**: CI + complemento, collation y normalización, estrategia de búsqueda, expiración por token, autorización en dos capas, borrado lógico/auditoría, transacciones, importación XLSX/CSV, dos usuarios MySQL, InnoDB forzado, cola `database` y OpenAPI estático.
+- **Variables nuevas** en `.env.example`: `API_DOCS_ENABLED`, `API_DOCS_USERNAME`, `API_DOCS_PASSWORD`.
+- **Pruebas**: `php artisan test` → **91 tests, 394 assertions, 0 fallos** (4 nuevas de documentación: UI, contrato, gating `404` y HTTP Basic). `vendor/bin/pint --test` → **passed**.
+
 ### Próximo paso
-Fase 6 — documentación: `README.md` de instalación y operación, `API_EXAMPLES.md` con `curl`, OpenAPI 3.1 + Swagger UI, `SECURITY.md` y decisiones técnicas (CI, collation, búsqueda, importación).
+Fase 7 — pruebas y calidad: cobertura o ejecución paralela, revisión de N+1 en búsqueda/listados, smoke test manual con `curl` reales, `git grep` de secretos, revisión de `APP_DEBUG`, CORS, cabeceras y permisos MySQL.

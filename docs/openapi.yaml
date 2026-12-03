@@ -1,0 +1,1300 @@
+openapi: 3.1.0
+
+info:
+  title: API Personas
+  version: 1.0.0
+  summary: API REST para registro, consulta e importación de personas.
+  description: |
+    API stateless autenticada con tokens Bearer (Laravel Sanctum).
+
+    **Roles y abilities**
+
+    | Rol | Abilities |
+    | --- | --- |
+    | `admin` | `personas:read`, `personas:write`, `edificios:read`, `edificios:write`, `import:run`, `auditoria:read`, `notificaciones:read` |
+    | `consulta` | `personas:read`, `edificios:read` |
+    | `service` (bot) | `telegram:search` |
+
+    **Formato de error**
+
+    ```json
+    {
+      "success": false,
+      "message": "Los datos enviados no son válidos.",
+      "errors": { "ci": ["El CI es obligatorio."] }
+    }
+    ```
+
+    **Rate limits**
+
+    | Limiter | Límite |
+    | --- | --- |
+    | `public` | 30 req/min por IP |
+    | `login` | 5 req/min por correo + IP |
+    | `normal` / `admin` | 120 req/min por usuario |
+    | `import` | 5 req/min por usuario |
+    | `telegram` | 60 req/min y 300 req/hora por usuario Telegram + token |
+
+    La documentación interactiva está en `/docs/api` y este contrato en `/docs/openapi.yaml`.
+  contact:
+    name: Equipo Backend Personas
+  license:
+    name: MIT
+    identifier: MIT
+
+servers:
+  - url: /api/v1
+    description: Servidor actual (mismo origen)
+  - url: http://127.0.0.1:8000/api/v1
+    description: Desarrollo local
+
+tags:
+  - name: Salud
+    description: Disponibilidad del servicio.
+  - name: Autenticación
+    description: Emisión, consulta y revocación de tokens.
+  - name: Personas
+    description: CRUD de personas.
+  - name: Edificios
+    description: CRUD de edificios.
+  - name: Importaciones
+    description: Carga masiva XLSX/CSV y consulta de resultados.
+  - name: Telegram
+    description: Búsqueda de personas para el bot.
+  - name: Auditoría
+    description: Historial de cambios sobre personas.
+  - name: Notificaciones
+    description: Notificaciones generadas por cambios en personas.
+
+security:
+  - bearerAuth: []
+
+paths:
+  /health:
+    get:
+      tags: [Salud]
+      summary: Estado del servicio
+      description: También disponible en `GET /api/health`. No requiere autenticación.
+      operationId: health
+      security: []
+      responses:
+        '200':
+          description: API operativa.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/token:
+    post:
+      tags: [Autenticación]
+      summary: Emitir token de acceso
+      description: |
+        Autentica por correo y contraseña y emite un token Bearer. Si no se envían
+        `abilities`, se otorgan todas las del rol. Las abilities solicitadas se
+        intersectan con las permitidas: nunca se pueden escalar privilegios.
+        Limitado a 5 intentos por minuto por correo + IP.
+      operationId: issueToken
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TokenRequest'
+      responses:
+        '200':
+          description: Token emitido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '401':
+          description: Credenciales inválidas o usuario inactivo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                success: false
+                message: No autenticado.
+                errors:
+                  auth: [Credenciales inválidas.]
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/me:
+    get:
+      tags: [Autenticación]
+      summary: Usuario autenticado
+      description: Devuelve el usuario del token actual y sus abilities efectivas.
+      operationId: me
+      responses:
+        '200':
+          description: Usuario autenticado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auth/logout:
+    post:
+      tags: [Autenticación]
+      summary: Revocar token actual
+      operationId: logout
+      responses:
+        '200':
+          description: Token revocado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MessageResponse'
+              example:
+                success: true
+                message: Token revocado. La sesión se cerró correctamente.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /personas:
+    get:
+      tags: [Personas]
+      summary: Listar personas
+      description: Requiere `personas:read`. Devuelve solo personas activas y no eliminadas.
+      operationId: listPersonas
+      parameters:
+        - name: ci
+          in: query
+          description: Coincidencia parcial de CI.
+          schema: { type: string, maxLength: 30 }
+        - name: nombre
+          in: query
+          description: Coincidencia parcial de nombre.
+          schema: { type: string, maxLength: 180 }
+        - name: edificio_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: tipo
+          in: query
+          schema: { $ref: '#/components/schemas/TipoPersona' }
+        - name: activo
+          in: query
+          schema: { type: boolean }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [nombre, ci, fecha_nacimiento, tipo, activo, created_at, updated_at]
+            default: nombre
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Listado paginado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPersonas'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [Personas]
+      summary: Registrar persona
+      description: Requiere `personas:write`. Registra auditoría y notificación.
+      operationId: createPersona
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaInput'
+      responses:
+        '201':
+          description: Persona creada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /personas/{persona}:
+    parameters:
+      - $ref: '#/components/parameters/PersonaId'
+    get:
+      tags: [Personas]
+      summary: Obtener persona
+      description: Requiere `personas:read`.
+      operationId: showPersona
+      responses:
+        '200':
+          description: Persona encontrada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Personas]
+      summary: Reemplazar persona
+      description: |
+        Requiere `personas:write`. `ci`, `nombre` y `tipo` son obligatorios.
+        Los campos omitidos `fecha_nacimiento`, `edificio_id` y `puesto` se
+        establecen en `null` (semántica PUT).
+      operationId: replacePersona
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaInput'
+      responses:
+        '200':
+          description: Persona actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    patch:
+      tags: [Personas]
+      summary: Actualizar persona parcialmente
+      description: Requiere `personas:write`. Solo modifica los campos enviados.
+      operationId: updatePersona
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PersonaPatchInput'
+      responses:
+        '200':
+          description: Persona actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonaResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Personas]
+      summary: Desactivar persona
+      description: |
+        Requiere `personas:write`. Aplica baja lógica (`activo=false` y
+        `deleted_at`). La auditoría se conserva.
+      operationId: deletePersona
+      responses:
+        '204':
+          description: Persona desactivada, sin cuerpo.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /edificios:
+    get:
+      tags: [Edificios]
+      summary: Listar edificios
+      description: Requiere `edificios:read`. Incluye `personas_count`.
+      operationId: listEdificios
+      parameters:
+        - name: nombre
+          in: query
+          schema: { type: string, maxLength: 150 }
+        - name: activo
+          in: query
+          schema: { type: boolean }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [nombre, activo, created_at, updated_at]
+            default: nombre
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: asc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Listado paginado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedEdificios'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    post:
+      tags: [Edificios]
+      summary: Registrar edificio
+      description: Requiere `edificios:write`. El nombre se normaliza a mayúsculas.
+      operationId: createEdificio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdificioInput'
+      responses:
+        '201':
+          description: Edificio creado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdificioResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /edificios/{edificio}:
+    parameters:
+      - $ref: '#/components/parameters/EdificioId'
+    get:
+      tags: [Edificios]
+      summary: Obtener edificio
+      description: Requiere `edificios:read`.
+      operationId: showEdificio
+      responses:
+        '200':
+          description: Edificio encontrado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdificioResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      tags: [Edificios]
+      summary: Reemplazar edificio
+      description: Requiere `edificios:write`. `nombre` es obligatorio.
+      operationId: replaceEdificio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdificioInput'
+      responses:
+        '200':
+          description: Edificio actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdificioResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    patch:
+      tags: [Edificios]
+      summary: Actualizar edificio parcialmente
+      description: Requiere `edificios:write`.
+      operationId: updateEdificio
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EdificioPatchInput'
+      responses:
+        '200':
+          description: Edificio actualizado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdificioResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+    delete:
+      tags: [Edificios]
+      summary: Eliminar edificio
+      description: Requiere `edificios:write`. Baja lógica.
+      operationId: deleteEdificio
+      responses:
+        '204':
+          description: Edificio eliminado, sin cuerpo.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /importaciones:
+    get:
+      tags: [Importaciones]
+      summary: Listar importaciones
+      description: Requiere `import:run`.
+      operationId: listImportaciones
+      parameters:
+        - name: estado
+          in: query
+          schema:
+            type: string
+            enum: [pendiente, procesando, completada, fallida]
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Listado paginado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportaciones'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+    post:
+      tags: [Importaciones]
+      summary: Subir archivo de importación
+      description: |
+        Requiere `import:run`. Acepta XLSX, CSV o TXT de hasta 10 MB.
+        Responde `202` y encola `ProcesarImportacion`. El mismo usuario no puede
+        reimportar un archivo con el mismo SHA-256 mientras esté pendiente,
+        procesando o completado.
+      operationId: createImportacion
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [archivo]
+              properties:
+                archivo:
+                  type: string
+                  format: binary
+                  description: Archivo XLSX, CSV o TXT (máx. 10 MB).
+      responses:
+        '202':
+          description: Importación aceptada y en cola.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportacionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /importaciones/{importacion}:
+    parameters:
+      - $ref: '#/components/parameters/ImportacionId'
+    get:
+      tags: [Importaciones]
+      summary: Consultar importación
+      description: |
+        Requiere `import:run`. Devuelve estado, contadores, resumen y errores por
+        fila paginados. El meta `errores` indica la paginación de errores.
+      operationId: showImportacion
+      parameters:
+        - name: errores_per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: errores_page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses:
+        '200':
+          description: Detalle de la importación.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportacionDetailResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /telegram/personas/buscar:
+    get:
+      tags: [Telegram]
+      summary: Buscar personas para el bot
+      description: |
+        Requiere token con `telegram:search` y las cabeceras `X-Telegram-User-Id`
+        (usuario autorizado en `telegram_usuarios_autorizados` o allowlist) y,
+        si `TELEGRAM_SIGNATURE_ENABLED=true`, `X-Telegram-Timestamp` y
+        `X-Telegram-Signature` (HMAC-SHA256 de `timestamp.body`).
+
+        Prioridad: CI exacto (con o sin complemento) → nombre completo exacto →
+        resto de coincidencias. Busca sin distinguir mayúsculas ni tildes y
+        exige todos los tokens del nombre (AND). Solo personas activas.
+        No expone `fecha_nacimiento`.
+      operationId: telegramSearch
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: CI, CI con complemento o nombre (2 a 100 caracteres).
+          schema: { type: string, minLength: 2, maxLength: 100 }
+          example: jose alvarez
+        - name: per_page
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 10, default: 10 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: X-Telegram-User-Id
+          in: header
+          required: true
+          description: ID numérico del usuario final del bot.
+          schema: { type: string, pattern: '^\d+$' }
+          example: '100200300'
+      responses:
+        '200':
+          description: Resultados de búsqueda.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TelegramSearchResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Token sin ability, usuario Telegram no autorizado o cabecera ausente.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /auditoria:
+    get:
+      tags: [Auditoría]
+      summary: Listar auditoría
+      description: Requiere `auditoria:read`.
+      operationId: listAuditoria
+      parameters:
+        - name: persona_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: user_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: accion
+          in: query
+          schema:
+            type: string
+            enum: [creado, actualizado, desactivado, eliminado, restaurado]
+        - name: desde
+          in: query
+          schema: { type: string, format: date }
+        - name: hasta
+          in: query
+          schema: { type: string, format: date }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [created_at, accion]
+            default: created_at
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Listado paginado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedAuditoria'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /notificaciones:
+    get:
+      tags: [Notificaciones]
+      summary: Listar notificaciones
+      description: Requiere `notificaciones:read`.
+      operationId: listNotificaciones
+      parameters:
+        - name: persona_id
+          in: query
+          schema: { type: integer, minimum: 1 }
+        - name: tipo
+          in: query
+          schema:
+            type: string
+            enum: [registro, edicion, desactivacion, eliminacion]
+        - name: leida
+          in: query
+          schema: { type: boolean }
+        - name: desde
+          in: query
+          schema: { type: string, format: date }
+        - name: hasta
+          in: query
+          schema: { type: string, format: date }
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [created_at, leida, tipo]
+            default: created_at
+        - name: direction
+          in: query
+          schema:
+            type: string
+            enum: [asc, desc]
+            default: desc
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Listado paginado.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedNotificaciones'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+
+  /notificaciones/{notificacion}/leida:
+    patch:
+      tags: [Notificaciones]
+      summary: Marcar notificación como leída
+      description: Requiere `notificaciones:read`.
+      operationId: markNotificacionRead
+      parameters:
+        - $ref: '#/components/parameters/NotificacionId'
+      responses:
+        '200':
+          description: Notificación actualizada.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificacionResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
+      description: 'Token emitido por `POST /api/v1/auth/token`. Formato: `Bearer {token}`.'
+
+  parameters:
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PerPage:
+      name: per_page
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 15 }
+    PersonaId:
+      name: persona
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    EdificioId:
+      name: edificio
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    ImportacionId:
+      name: importacion
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+    NotificacionId:
+      name: notificacion
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+
+  responses:
+    Unauthorized:
+      description: Token ausente, inválido o expirado.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: No autenticado.
+            errors:
+              auth: ['Token ausente, inválido o expirado.']
+    Forbidden:
+      description: El token no tiene la ability requerida o el recurso no está permitido.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: No tiene permiso para realizar esta acción.
+            errors:
+              authorization: [Permiso insuficiente.]
+    NotFound:
+      description: Recurso inexistente.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            success: false
+            message: Recurso no encontrado.
+    ValidationError:
+      description: Error de validación.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationErrorResponse'
+          example:
+            success: false
+            message: Los datos enviados no son válidos.
+            errors:
+              ci: ['El CI es obligatorio.']
+    TooManyRequests:
+      description: Límite de solicitudes excedido.
+      headers:
+        Retry-After:
+          description: Segundos hasta poder reintentar.
+          schema: { type: integer }
+        X-RateLimit-Limit:
+          schema: { type: integer }
+        X-RateLimit-Remaining:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RateLimitResponse'
+          example:
+            success: false
+            message: Demasiadas solicitudes. Intente nuevamente más tarde.
+            retry_after: 42
+
+  schemas:
+    TipoPersona:
+      type: string
+      enum: [ITEM, CONTRATO]
+
+    HealthResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string, example: API disponible }
+        data:
+          type: object
+          required: [status]
+          properties:
+            status: { type: string, example: ok }
+
+    MessageResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+
+    ErrorResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        errors:
+          type: object
+          additionalProperties:
+            type: array
+            items: { type: string }
+
+    ValidationErrorResponse:
+      allOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - type: object
+          required: [errors]
+
+    RateLimitResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean, const: false }
+        message: { type: string }
+        retry_after: { type: [integer, 'null'] }
+
+    PaginationMeta:
+      type: object
+      required: [current_page, per_page, total, last_page]
+      properties:
+        current_page: { type: integer, example: 1 }
+        per_page: { type: integer, example: 15 }
+        total: { type: integer, example: 128 }
+        last_page: { type: integer, example: 9 }
+
+    TokenRequest:
+      type: object
+      required: [email, password, device_name]
+      properties:
+        email: { type: string, format: email, maxLength: 180, example: admin@example.com }
+        password: { type: string, maxLength: 255, example: secreto }
+        device_name: { type: string, maxLength: 100, example: panel-web }
+        abilities:
+          type: array
+          maxItems: 10
+          description: Subconjunto de abilities del rol. Si se omite, se otorgan todas.
+          items:
+            type: string
+            enum:
+              - personas:read
+              - personas:write
+              - edificios:read
+              - edificios:write
+              - notificaciones:read
+              - auditoria:read
+              - import:run
+              - telegram:search
+
+    User:
+      type: object
+      required: [id, name, email, role, activo, abilities]
+      properties:
+        id: { type: integer, example: 1 }
+        name: { type: string, example: Administrador }
+        email: { type: string, format: email, example: admin@example.com }
+        role: { type: string, enum: [admin, consulta, service] }
+        activo: { type: boolean }
+        abilities:
+          type: array
+          items: { type: string }
+
+    TokenResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: object
+          required: [token_type, access_token, abilities, expires_at, user]
+          properties:
+            token_type: { type: string, const: Bearer }
+            access_token: { type: string, example: '12|token-plano' }
+            abilities:
+              type: array
+              items: { type: string }
+            expires_at: { type: string, format: date-time }
+            user: { $ref: '#/components/schemas/User' }
+
+    UserResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/User' }
+
+    Edificio:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        nombre: { type: string, example: EDIFICIO CENTRAL }
+        descripcion: { type: [string, 'null'] }
+        activo: { type: boolean }
+        personas_count: { type: integer, example: 12 }
+        created_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    EdificioInput:
+      type: object
+      required: [nombre]
+      properties:
+        nombre: { type: string, minLength: 2, maxLength: 150, example: EDIFICIO CENTRAL }
+        descripcion: { type: [string, 'null'], maxLength: 255 }
+        activo: { type: boolean, default: true }
+
+    EdificioPatchInput:
+      type: object
+      properties:
+        nombre: { type: string, minLength: 2, maxLength: 150 }
+        descripcion: { type: [string, 'null'], maxLength: 255 }
+        activo: { type: boolean }
+
+    Persona:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        ci: { type: string, example: '4725253' }
+        ci_complemento: { type: string, example: '1A' }
+        nombre: { type: string, example: JOSÉ ÁLVAREZ MONTOYA }
+        fecha_nacimiento: { type: [string, 'null'], format: date, example: '1980-05-12' }
+        tipo: { $ref: '#/components/schemas/TipoPersona' }
+        puesto: { type: [string, 'null'], example: ANALISTA }
+        activo: { type: boolean }
+        edificio: { oneOf: [ { $ref: '#/components/schemas/Edificio' }, { type: 'null' } ] }
+        created_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    PersonaInput:
+      type: object
+      required: [ci, nombre, tipo]
+      properties:
+        ci:
+          type: string
+          pattern: '^\d{1,20}$'
+          maxLength: 30
+          example: '4725253'
+          description: Solo dígitos; se normalizan ceros a la izquierda.
+        ci_complemento:
+          type: [string, 'null']
+          maxLength: 10
+          pattern: '^[A-Za-z0-9\-]*$'
+          example: '1A'
+        nombre: { type: string, minLength: 2, maxLength: 180, example: JOSÉ ÁLVAREZ MONTOYA }
+        fecha_nacimiento: { type: [string, 'null'], format: date, example: '1980-05-12' }
+        edificio_id: { type: [integer, 'null'], minimum: 1, example: 1 }
+        tipo: { $ref: '#/components/schemas/TipoPersona' }
+        puesto: { type: [string, 'null'], maxLength: 180, example: ANALISTA }
+        activo: { type: boolean, default: true }
+
+    PersonaPatchInput:
+      type: object
+      description: Al menos un campo. `ci`, `nombre` y `tipo` son opcionales en PATCH.
+      properties:
+        ci: { type: string, pattern: '^\d{1,20}$', maxLength: 30 }
+        ci_complemento: { type: [string, 'null'], maxLength: 10, pattern: '^[A-Za-z0-9\-]*$' }
+        nombre: { type: string, minLength: 2, maxLength: 180 }
+        fecha_nacimiento: { type: [string, 'null'], format: date }
+        edificio_id: { type: [integer, 'null'], minimum: 1 }
+        tipo: { $ref: '#/components/schemas/TipoPersona' }
+        puesto: { type: [string, 'null'], maxLength: 180 }
+        activo: { type: boolean }
+
+    PersonaResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Persona' }
+
+    PaginatedPersonas:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Persona' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
+
+    EdificioResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Edificio' }
+
+    PaginatedEdificios:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Edificio' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
+
+    ImportacionError:
+      type: object
+      properties:
+        id: { type: integer }
+        fila: { type: integer, example: 4 }
+        columna: { type: string, example: tipo }
+        mensaje: { type: string, example: 'El tipo debe ser ITEM o CONTRATO.' }
+        datos:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Snapshot de la fila que produjo el error.
+
+    Importacion:
+      type: object
+      properties:
+        id: { type: integer, example: 1 }
+        archivo_nombre: { type: string, example: personas.csv }
+        archivo_hash: { type: string, example: 'a3f...' }
+        estado: { type: string, enum: [pendiente, procesando, completada, fallida] }
+        total_filas: { type: [integer, 'null'], example: 120 }
+        insertadas: { type: [integer, 'null'], example: 100 }
+        actualizadas: { type: [integer, 'null'], example: 15 }
+        con_error: { type: [integer, 'null'], example: 5 }
+        duracion_ms: { type: [integer, 'null'], example: 842 }
+        mensaje_error: { type: [string, 'null'] }
+        resumen:
+          type: [object, 'null']
+          additionalProperties: true
+          description: Columnas detectadas, filas vacías y errores registrados.
+        usuario:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                email: { type: string, format: email }
+            - type: 'null'
+        errores:
+          type: array
+          items: { $ref: '#/components/schemas/ImportacionError' }
+        created_at: { type: [string, 'null'], format: date-time }
+        updated_at: { type: [string, 'null'], format: date-time }
+
+    ImportacionResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Importacion' }
+
+    ImportacionDetailResponse:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Importacion' }
+        meta:
+          type: object
+          properties:
+            errores:
+              type: object
+              properties:
+                current_page: { type: integer }
+                per_page: { type: integer }
+                total: { type: integer }
+                last_page: { type: integer }
+
+    PaginatedImportaciones:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Importacion' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
+
+    BusquedaPersona:
+      type: object
+      description: Resultado del bot; no incluye fecha de nacimiento.
+      properties:
+        id: { type: integer }
+        ci: { type: string, example: '4725253' }
+        nombre: { type: string, example: JOSÉ ÁLVAREZ MONTOYA }
+        edificio: { type: [string, 'null'], example: EDIFICIO CENTRAL }
+        tipo: { $ref: '#/components/schemas/TipoPersona' }
+        puesto: { type: [string, 'null'], example: ANALISTA }
+
+    TelegramSearchResponse:
+      type: object
+      required: [success, message, total, data, pagination]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string, example: Coincidencias encontradas }
+        total: { type: integer, example: 3 }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/BusquedaPersona' }
+        pagination:
+          type: object
+          properties:
+            current_page: { type: integer }
+            last_page: { type: integer }
+            per_page: { type: integer }
+
+    Auditoria:
+      type: object
+      properties:
+        id: { type: integer }
+        persona_id: { type: integer }
+        accion: { type: string, enum: [creado, actualizado, desactivado, eliminado, restaurado] }
+        valores_anteriores: { type: [object, 'null'], additionalProperties: true }
+        valores_nuevos: { type: [object, 'null'], additionalProperties: true }
+        ip: { type: [string, 'null'], example: 127.0.0.1 }
+        user_agent: { type: [string, 'null'] }
+        created_at: { type: [string, 'null'], format: date-time }
+        user:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                email: { type: string, format: email }
+            - type: 'null'
+        persona:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: integer }
+                ci: { type: string }
+                ci_complemento: { type: string }
+                nombre: { type: string }
+            - type: 'null'
+
+    PaginatedAuditoria:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Auditoria' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
+
+    Notificacion:
+      type: object
+      properties:
+        id: { type: integer }
+        persona_id: { type: integer }
+        tipo: { type: string, enum: [registro, edicion, desactivacion, eliminacion] }
+        titulo: { type: string }
+        mensaje: { type: string }
+        datos: { type: [object, 'null'], additionalProperties: true }
+        leida: { type: boolean }
+        created_at: { type: [string, 'null'], format: date-time }
+        user:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: integer }
+                name: { type: string }
+                email: { type: string, format: email }
+            - type: 'null'
+        persona:
+          oneOf:
+            - type: object
+              properties:
+                id: { type: integer }
+                ci: { type: string }
+                ci_complemento: { type: string }
+                nombre: { type: string }
+            - type: 'null'
+
+    NotificacionResponse:
+      type: object
+      required: [success, message, data]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data: { $ref: '#/components/schemas/Notificacion' }
+
+    PaginatedNotificaciones:
+      type: object
+      required: [success, message, data, meta]
+      properties:
+        success: { type: boolean, const: true }
+        message: { type: string }
+        data:
+          type: array
+          items: { $ref: '#/components/schemas/Notificacion' }
+        meta: { $ref: '#/components/schemas/PaginationMeta' }
