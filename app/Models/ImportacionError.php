@@ -7,6 +7,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ImportacionError extends Model
 {
+    protected $table = 'importacion_errores';
+
     protected $fillable = [
         'importacion_id',
         'fila',

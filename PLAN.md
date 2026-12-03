@@ -513,5 +513,32 @@ PLAN.md
   - `per_page=11` → `422`; sin `X-Telegram-User-Id` → `403`.
   - `telegram_consultas` registró `4725253`, `jose alvarez` y `montoya` con usuario `100200300` y token asociado.
 
+### Fase 5 — COMPLETADA
+- **Librería**: `maatwebsite/excel ^4.0` (compatible con Laravel 13); se usa para leer XLSX. El CSV se lee de forma nativa para controlar BOM, codificación Windows-1252, delimitador `,`/`;` y comillas.
+- **Endpoints** (solo `import:run`, rate limit `import` de 5/min):
+  - `POST /api/v1/importaciones` → multipart `archivo` (XLSX/CSV/TXT, máximo 10 MB). Responde `202` con la importación en estado `pendiente` y encola el Job.
+  - `GET /api/v1/importaciones` → listado paginado, filtro `estado`, usuario que la ejecutó.
+  - `GET /api/v1/importaciones/{id}` → estado, contadores, resumen, error global y errores por fila paginados (`errores_per_page` 1–100).
+- **Job** `ProcesarImportacion` en cola `database`: 3 intentos, backoff `10s`/`60s`, timeout 300 s. Si falla definitivamente, `failed()` marca la importación como `fallida` con el mensaje.
+- **Procesamiento por fila**:
+  - Columnas obligatorias `ci`, `nombre`, `tipo`; alias aceptados (`carnet`, `nombre_completo`, `complemento`, `cargo`, etc.).
+  - CI numérico con ceros conservados; complemento normalizado a mayúsculas; `tipo` ITEM/CONTRATO; fechas `Y-m-d`, `d/m/Y`, `d-m-Y`, `Y/m/d` o serial de Excel; edificio por ID o por nombre sin distinguir mayúsculas/tildes; `activo` con valores `1/0`, `true/false`, `si/no`, `activo/inactivo`.
+  - Duplicados dentro del archivo se reportan por fila; los CI existentes en BD se **actualizan** (upsert) y los eliminados lógicamente se restauran, sin duplicar.
+  - Cada fila se guarda en su propia transacción; un error de validación no detiene las demás.
+  - Errores en `importacion_errores` con `fila`, `columna`, `mensaje` y snapshot de datos.
+  - Resumen final: total, insertadas, actualizadas, con error, duración, columnas detectadas y filas vacías.
+- **Reimportación**: el SHA-256 del archivo se registra; el mismo usuario no puede reimportar un archivo idéntico mientras esté pendiente, procesando o completado (`422`). Un archivo fallido sí puede reintentarse.
+- **Migración**: `archivo_path`, `duracion_ms`, `mensaje_error` añadidos a `importaciones`; path privado en `storage/app/private/importaciones`, nunca expuesto en la API.
+- **Correcciones detectadas**:
+  - `ImportacionError` requiere `$table = 'importacion_errores'` (la pluralización generaba `importacion_errors`).
+  - El test de reprocesamiento evidenció que un reintento cuenta como `actualizada` (no `insertada`): es el comportamiento correcto del upsert y se ajustó la expectativa.
+- **Pruebas**: `php artisan test` → **87 tests, 379 assertions, 0 fallos** (13 nuevas: cola, CSV insert/update con ceros, idempotencia, errores parciales por fila, columnas faltantes, archivo inexistente, reimportación, validación de archivo, XLSX real, consulta de estado/errores, autorización, job fallido).
+- **Verificación HTTP real** (servidor PHP + `queue:work --once`, BD de desarrollo):
+  - `POST` multipart → `202`, estado `pendiente`, hash de 64 caracteres.
+  - Worker procesó el Job: `completada`, 4 filas, 2 insertadas, 2 con error, 31 ms.
+  - Errores reportados en filas 4 y 5, columnas `tipo` y `edificio`; las filas válidas quedaron en BD (`9901001`, `9901002`).
+  - `GET /api/v1/importaciones` y `GET /api/v1/importaciones/1` devolvieron estado y errores.
+  - Reintento del mismo archivo → `422`.
+
 ### Próximo paso
-Fase 5 — importación XLSX/CSV: `POST /api/v1/importaciones` multipart, Job en cola, validación por fila, upsert por `(ci, complemento)`, errores en `importacion_errores`, resumen con hash y consulta de estado.
+Fase 6 — documentación: `README.md` de instalación y operación, `API_EXAMPLES.md` con `curl`, OpenAPI 3.1 + Swagger UI, `SECURITY.md` y decisiones técnicas (CI, collation, búsqueda, importación).

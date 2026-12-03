@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\V1\AuditoriaController;
 use App\Http\Controllers\Api\V1\AuthController;
 use App\Http\Controllers\Api\V1\EdificioController;
+use App\Http\Controllers\Api\V1\ImportacionController;
 use App\Http\Controllers\Api\V1\NotificacionController;
 use App\Http\Controllers\Api\V1\PersonaController;
 use App\Http\Controllers\Api\V1\Telegram\PersonaController as TelegramPersonaController;
@@ -52,6 +53,13 @@ Route::prefix('v1')->group(function () use ($health): void {
             Route::put('/edificios/{edificio}', [EdificioController::class, 'update']);
             Route::patch('/edificios/{edificio}', [EdificioController::class, 'update']);
             Route::delete('/edificios/{edificio}', [EdificioController::class, 'destroy']);
+        });
+
+        // Importaciones masivas: solo administradores con ability explícita.
+        Route::middleware(['abilities:import:run', 'throttle:import'])->group(function (): void {
+            Route::get('/importaciones', [ImportacionController::class, 'index']);
+            Route::post('/importaciones', [ImportacionController::class, 'store']);
+            Route::get('/importaciones/{importacion}', [ImportacionController::class, 'show']);
         });
 
         // Auditoría y notificaciones: solo administradores.

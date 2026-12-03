@@ -15,10 +15,13 @@ class Importacion extends Model
         'user_id',
         'archivo_nombre',
         'archivo_hash',
+        'archivo_path',
         'total_filas',
         'insertadas',
         'actualizadas',
         'con_error',
+        'duracion_ms',
+        'mensaje_error',
         'estado',
         'resumen',
     ];
@@ -26,6 +29,11 @@ class Importacion extends Model
     protected $casts = [
         'estado' => EstadoImportacion::class,
         'resumen' => 'array',
+        'total_filas' => 'integer',
+        'insertadas' => 'integer',
+        'actualizadas' => 'integer',
+        'con_error' => 'integer',
+        'duracion_ms' => 'integer',
     ];
 
     public function user(): BelongsTo
