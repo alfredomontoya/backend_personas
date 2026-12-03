@@ -13,7 +13,7 @@ final class BusquedaPersonaService
 {
     /**
      * Busca personas activas priorizando CI exacto, luego nombre completo y
-     * finalmente el resto por nombre. Usa una sola consulta de datos.
+     * finalmente el resto por nombre. Registra la consulta del bot.
      */
     public function buscar(
         string $termino,
@@ -22,13 +22,33 @@ final class BusquedaPersonaService
         ?int $tokenId,
         ?string $ip
     ): LengthAwarePaginator {
+        $resultado = $this->consulta($termino, $perPage, true);
+
+        $this->registrarConsulta($termino, $resultado->total(), $telegramUserId, $tokenId, $ip);
+
+        return $resultado;
+    }
+
+    /**
+     * Búsqueda combinada para el panel: CI o nombre, sin log de Telegram.
+     */
+    public function buscarCoincidencias(
+        string $termino,
+        int $perPage,
+        bool $activo = true
+    ): LengthAwarePaginator {
+        return $this->consulta($termino, $perPage, $activo);
+    }
+
+    private function consulta(string $termino, int $perPage, bool $activo): LengthAwarePaginator
+    {
         $texto = Normalizer::texto($termino);
         $ci = Normalizer::ci($termino);
 
         [$esCi, $ciBase, $complemento] = $this->analizarCi($ci);
 
         $query = Persona::query()
-            ->where('activo', true)
+            ->where('activo', $activo)
             ->with('edificio:id,nombre');
 
         if ($esCi) {
@@ -48,37 +68,33 @@ final class BusquedaPersonaService
             });
         }
 
-        $caso = 'CASE';
-        $bindings = [];
+        [$caso, $bindings] = $this->ordenRelevancia($esCi, $ciBase, $complemento, $texto);
 
-        if ($esCi) {
-            $caso .= ' WHEN ci = ?';
-            $bindings[] = $ciBase;
-
-            if ($complemento !== null) {
-                $caso .= ' AND ci_complemento = ?';
-                $bindings[] = $complemento;
-            }
-
-            $caso .= ' THEN 0';
-        }
-
-        if ($texto !== '') {
-            $caso .= ' WHEN nombre_normalizado = ? THEN 1';
-            $bindings[] = $texto;
-        }
-
-        $caso .= ' ELSE 2 END';
-
-        $resultado = $query
+        return $query
             ->orderByRaw($caso, $bindings)
             ->orderBy('nombre')
+            ->orderBy('id')
             ->paginate($perPage)
             ->withQueryString();
+    }
 
-        $this->registrarConsulta($termino, $resultado->total(), $telegramUserId, $tokenId, $ip);
+    /**
+     * @return array{0: string, 1: array<int, string>}
+     */
+    private function ordenRelevancia(bool $esCi, string $ciBase, ?string $complemento, string $texto): array
+    {
+        if ($esCi) {
+            if ($complemento !== null) {
+                return [
+                    'CASE WHEN ci = ? AND ci_complemento = ? THEN 0 ELSE 1 END',
+                    [$ciBase, $complemento],
+                ];
+            }
 
-        return $resultado;
+            return ['CASE WHEN ci = ? THEN 0 ELSE 1 END', [$ciBase]];
+        }
+
+        return ['CASE WHEN nombre_normalizado = ? THEN 0 ELSE 1 END', [$texto]];
     }
 
     /**

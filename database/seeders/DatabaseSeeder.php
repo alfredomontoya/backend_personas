@@ -13,6 +13,7 @@ class DatabaseSeeder extends Seeder
             UsuarioSeeder::class,
             PersonaSeeder::class,
             TelegramUsuarioSeeder::class,
+            DemoPersonaSeeder::class,
         ]);
     }
 }

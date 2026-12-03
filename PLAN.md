@@ -48,7 +48,7 @@ No se usan tokens “mágicos” ni secretos en código. Se modelan **identidade
 
 **Reglas de autorización explícitas (criterio de aceptación):**
 - El **administrador** es el único que puede `POST/PUT/PATCH/DELETE` en personas y edificios, importar y leer notificaciones/auditoría.
-- El **usuario normal** solo puede ejecutar búsquedas y lecturas (`GET /personas`, `GET /personas/{id}`, `GET /edificios`). Cualquier intento de escritura o de abrir notificaciones → `403`.
+- El **usuario normal** solo puede ejecutar búsquedas y lecturas (`GET /personas`, `GET /personas/buscar`, `GET /personas/{id}`, `GET /edificios`). Cualquier intento de escritura o de abrir notificaciones → `403`.
 - El **bot** solo puede llamar `GET /telegram/personas/buscar`; cualquier otra ruta → `403`.
 - La autorización se aplica por **ability del token**, no por ocultar rutas. Se prueba explícitamente en la suite (403 cruzados entre los tres roles).
 
@@ -85,7 +85,7 @@ El bot no se autentica solo con el token; se valida también la identidad del us
 | `POST /api/v1/auth/token` | Público (credenciales) | — | `login` 5/min por IP+email |
 | `POST /api/v1/auth/logout` | Sanctum | — (revoca token actual) | `admin` |
 | `GET /api/v1/auth/me` | Sanctum | — | `admin` |
-| `GET /api/v1/personas`, `GET /api/v1/personas/{id}` | Sanctum | `personas:read` (admin **y** usuario normal) | `admin` / `normal` |
+| `GET /api/v1/personas`, `GET /api/v1/personas/buscar`, `GET /api/v1/personas/{id}` | Sanctum | `personas:read` (admin **y** usuario normal) | `admin` / `normal` |
 | `POST/PUT/PATCH/DELETE /api/v1/personas*` | Sanctum | `personas:write` (**solo admin**) | `admin` |
 | `GET /api/v1/edificios`, `GET /api/v1/edificios/{id}` | Sanctum | `edificios:read` (admin **y** usuario normal) | `admin` / `normal` |
 | `POST/PUT/DELETE /api/v1/edificios*` | Sanctum | `edificios:write` (**solo admin**) | `admin` |
@@ -587,5 +587,19 @@ PLAN.md
 - **Verificación final**: `php artisan test` → **93 tests, 402 assertions, 0 fallos**; `vendor/bin/pint --test` → **passed**; OpenAPI válido con `@redocly/cli`; smoke test HTTP real en verde.
 - **Commit final** con mensaje convencional y tag **`v1.0.0`**.
 
+### Fase 9 — COMPLETADA (v1.1.0)
+- **Búsqueda del panel**: `GET /api/v1/personas/buscar?q=&per_page=&page=&activo=` con `personas:read`.
+  - `BuscarPersonaRequest`: `q` obligatorio (2–100), `per_page` 1–100 (default 15), `page`, `activo` (default `true`), espacios colapsados y booleanos normalizados.
+  - `BusquedaPersonaService::buscarCoincidencias()` reutiliza el ranking del bot (CI exacto → prefijoCI → nombre completo → resto) sin registrar en `telegram_consultas`.
+  - Respuesta paginada estándar con `PersonaResource`; sin coincidencias devuelve `200` con `data` vacío.
+- **Fábrica**: `PersonaFactory` genera nombres en español en MAYÚSCULAS con `firstName + lastName` (sin títulos/sufijos) y `edificio_id` lazy para evitar N+1.
+- **Seeders**: `PersonaSeeder` conserva solo las 3 personas fijas; `DemoPersonaSeeder` crea 500 personas activas (CI `8000000`–`8000499`, rotación de edificios, idempotente y transaccional) y **no** está en `DatabaseSeeder`.
+- **Documentación**: `app.http` (bloques 3.3–3.9 de búsqueda y nota del seeder demo), `README.md`, `API_EXAMPLES.md`, `docs/openapi.yaml` (`/personas/buscar`, `searchPersonas`, v1.1.0), `docs/DECISIONES.md`, `docs/DESPLIEGUE.md` y `docs/INFORME.md`.
+- **Verificación real**:
+  - `php artisan db:seed --class=DemoPersonaSeeder` dos veces → 500 registros; la segunda ejecución no duplica.
+  - `php artisan test` → **105 tests, 452 assertions, 0 fallos**; en paralelo → **105 tests, 452 assertions, 0 fallos**.
+  - `vendor/bin/pint --test` → **passed**.
+  - `npx @redocly/cli lint docs/openapi.yaml` → **válido, 0 warnings**.
+
 ### Estado del plan
-Todas las fases (0–8) están completadas. El estado real y las evidencias de ejecución quedaron registrados en este documento y en `docs/INFORME.md`.
+Todas las fases (0–9) están completadas. El estado real y las evidencias de ejecución quedaron registrados en este documento y en `docs/INFORME.md`.

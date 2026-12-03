@@ -1,4 +1,4 @@
-# Informe final — API Personas v1.0.0
+# Informe final — API Personas v1.1.0
 
 Fecha de cierre: 2026-12-03
 
@@ -10,8 +10,8 @@ Estado verificado:
 
 | Indicador | Resultado real |
 | --- | --- |
-| Suite de pruebas | **93 tests, 402 assertions, 0 fallos** |
-| Suite en paralelo | **93 tests, 402 assertions, 0 fallos** |
+| Suite de pruebas | **105 tests, 452 assertions, 0 fallos** |
+| Suite en paralelo | **105 tests, 452 assertions, 0 fallos** |
 | Pint | **passed** |
 | OpenAPI 3.1 | **válido, 0 warnings** (`@redocly/cli lint`) |
 | Smoke test HTTP | **23 verificaciones en verde** (ver sección 5) |
@@ -23,6 +23,7 @@ Estado verificado:
 - CRUD de personas con baja lógica, auditoría, notificaciones y validación estricta.
 - CRUD de edificios con conteo de personas.
 - Búsqueda para Telegram priorizando CI exacto, nombre completo y coincidencias parciales.
+- Búsqueda combinada para el panel (`GET /personas/buscar`) por CI o nombre, con filtro de activos e inactivos y paginación propia.
 - Importación masiva XLSX/CSV/TXT en cola, con errores por fila y bloqueo de reimportaciones idénticas.
 - Consulta de auditoría y notificaciones.
 - Documentación: README, ejemplos `curl`, OpenAPI 3.1, Swagger UI, guía de seguridad y decisiones técnicas.
@@ -39,6 +40,7 @@ Todas las rutas están bajo `/api/v1`, salvo la documentación.
 | `GET` | `/auth/me` | autenticado | `admin` / `normal` |
 | `POST` | `/auth/logout` | autenticado | `admin` / `normal` |
 | `GET` | `/personas` | `personas:read` | `normal` |
+| `GET` | `/personas/buscar` | `personas:read` | `normal` |
 | `POST` | `/personas` | `personas:write` | `normal` |
 | `GET` | `/personas/{id}` | `personas:read` | `normal` |
 | `PUT` | `/personas/{id}` | `personas:write` | `normal` |
@@ -78,16 +80,16 @@ Todas las rutas están bajo `/api/v1`, salvo la documentación.
 
 ```text
 php artisan test
-Tests: 93 passed (402 assertions)
+Tests: 105 passed (452 assertions)
 
 php artisan test --parallel --processes=2
-OK (93 tests, 402 assertions)
+OK (105 tests, 452 assertions)
 
 vendor/bin/pint --test
 passed
 ```
 
-Los tests cubren, entre otros: autenticación y abilities, escalamiento de privilegios, CRUD de personas/edificios, CI con ceros y complemento, duplicados, filtros/paginación, baja lógica, auditoría, notificaciones, búsqueda Telegram (prioridad, tildes, autorización, rate limit), importación XLSX/CSV (upsert, errores por fila, reimportación, Job fallido), documentación y N+1.
+Los tests cubren, entre otros: autenticación y abilities, escalamiento de privilegios, CRUD de personas/edificios, CI con ceros y complemento, duplicados, filtros/paginación, baja lógica, auditoría, notificaciones, búsqueda Telegram (prioridad, tildes, autorización, rate limit), búsqueda del panel (CI exacto/prefijo/complemento, tokens de nombre, activos/inactivos, paginación y permisos), importación XLSX/CSV (upsert, errores por fila, reimportación, Job fallido), documentación y N+1.
 
 Pruebas de rendimiento (`tests/Feature/Calidad/RendimientoConsultasTest.php`):
 
@@ -161,6 +163,8 @@ Documentadas en [DECISIONES.md](DECISIONES.md). Las principales:
 9. Separación de usuarios MySQL por privilegio.
 10. InnoDB forzado por el entorno WAMP.
 11. OpenAPI estático versionado en `docs/openapi.yaml`.
+12. Búsqueda del panel reutiliza el ranking del bot pero sin log de Telegram, con `per_page` hasta 100 y filtro `activo`.
+13. Datos fijos y datos de demostración separados: `DemoPersonaSeeder` (500 registros) no forma parte de `DatabaseSeeder`.
 
 ## 8. Limitaciones y pendientes
 
@@ -186,5 +190,5 @@ Documentadas en [DECISIONES.md](DECISIONES.md). Las principales:
 ## 10. Cierre
 
 - Rama: `master`.
-- Tag: `v1.0.0`.
-- Suite final: **93 tests, 402 assertions, 0 fallos**.
+- Tag base: `v1.0.0`; esta entrega corresponde a `v1.1.0`.
+- Suite final: **105 tests, 452 assertions, 0 fallos**.

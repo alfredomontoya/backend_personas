@@ -29,6 +29,7 @@ Route::prefix('v1')->group(function () use ($health): void {
 
         // Personas: lectura (admin y consulta).
         Route::middleware(['abilities:personas:read', 'throttle:normal'])->group(function (): void {
+            Route::get('/personas/buscar', [PersonaController::class, 'buscar']);
             Route::get('/personas', [PersonaController::class, 'index']);
             Route::get('/personas/{persona}', [PersonaController::class, 'show']);
         });

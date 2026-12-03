@@ -93,6 +93,7 @@ php artisan migrate --database=migrator --force
 
 - [ ] Migraciones aplicadas sin errores.
 - [ ] Solo en el primer despliegue: `php artisan db:seed --force` con `ADMIN_INITIAL_PASSWORD` y `CONSULTA_INITIAL_PASSWORD` definidos.
+- [ ] **No** ejecutar `DemoPersonaSeeder` en producción; ese seeder crea 500 personas ficticias y es solo para desarrollo.
 - [ ] Contraseñas iniciales cambiadas o rotadas tras el primer acceso.
 - [ ] Usuario del bot creado y token emitido:
 

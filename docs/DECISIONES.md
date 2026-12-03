@@ -61,6 +61,15 @@ Registro de las decisiones relevantes y su justificación. Se actualiza al cerra
 - La respuesta no incluye `fecha_nacimiento` ni datos internos.
 - Cada consulta se registra en `telegram_consultas`; si el log falla, no se bloquea la respuesta.
 
+**Búsqueda del panel:**
+
+- `GET /personas/buscar?q=` reutiliza el mismo servicio y ranking, pero:
+  - no exige cabeceras de Telegram ni firma HMAC;
+  - no escribe en `telegram_consultas`;
+  - permite `activo=false` para consultar personas dadas de baja lógica;
+  - `per_page` llega a 100 (el bot se limita a 10);
+  - devuelve `PersonaResource` con la paginación estándar del panel.
+
 ---
 
 ## 4. Autenticación por tokens con expiración por token
@@ -212,3 +221,24 @@ Registro de las decisiones relevantes y su justificación. Se actualiza al cerra
 
 - Hay que mantener el YAML sincronizado con las rutas.
 - En producción está deshabilitado por defecto y puede protegerse con HTTP Basic.
+
+---
+
+## 13. Datos de demostración
+
+**Decisión:** separar los datos fijos de los datos masivos de prueba.
+
+- `PersonaSeeder` crea solo 3 personas fijas (CI con ceros y complemento).
+- `DemoPersonaSeeder` crea 500 personas activas con CI `8000000`–`8000499`, nombres en español y rotación de edificios.
+- `DemoPersonaSeeder` no está en `DatabaseSeeder`; se ejecuta a demanda con `--class`.
+
+**Motivo:**
+
+- `php artisan db:seed --force` se usa en el primer despliegue; no debe cargar 500 registros ficticios en producción.
+- El seeder demo es idempotente: repetirlo no duplica registros.
+- CI deterministas evitan colisiones con las 3 personas fijas y entre las 500.
+
+**Consecuencias:**
+
+- Para probar listados y búsquedas en desarrollo: `php artisan db:seed --class=DemoPersonaSeeder`.
+- Los tests no ejecutan seeders; siguen creando sus propios registros con factories.

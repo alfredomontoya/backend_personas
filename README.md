@@ -102,9 +102,17 @@ Nunca versione `.env` ni incluya secretos en el código.
 `php artisan db:seed` crea:
 
 - Edificios `EDIFICIO CENTRAL`, `EDIFICIO NORTE` y `EDIFICIO SUR`.
-- Personas de ejemplo (incluye CI con ceros y complementos).
+- 3 personas de ejemplo (incluye CI con ceros y complementos).
 - Usuarios `admin@local` (`admin`), `usuario@local` (`consulta`) y `bot-telegram@local` (`service`).
 - Usuarios Telegram autorizados de ejemplo (`100200300`, `100200301`, `100200302`).
+
+Para poblar la base con datos de prueba (500 personas activas con CI `8000000`–`8000499`), ejecute el seeder demo:
+
+```bash
+php artisan db:seed --class=DemoPersonaSeeder
+```
+
+Es idempotente y **no** está incluido en `DatabaseSeeder`, por lo que no se ejecuta en producción.
 
 Los seeders de usuarios exigen `ADMIN_INITIAL_PASSWORD` y `CONSULTA_INITIAL_PASSWORD` en `.env`.
 
@@ -190,6 +198,7 @@ Todas las rutas están bajo `/api/v1` y requieren `Authorization: Bearer <token>
 | `GET` | `/auth/me` | autenticado | Usuario y abilities efectivas. |
 | `POST` | `/auth/logout` | autenticado | Revoca el token actual. |
 | `GET` | `/personas` | `personas:read` | Lista paginada con filtros. |
+| `GET` | `/personas/buscar` | `personas:read` | Búsqueda por CI o nombre con coincidencias. |
 | `POST` | `/personas` | `personas:write` | Registra persona. |
 | `GET` | `/personas/{id}` | `personas:read` | Detalle. |
 | `PUT` | `/personas/{id}` | `personas:write` | Reemplazo completo. |
@@ -218,11 +227,29 @@ Listados (`personas`, `edificios`, `importaciones`, `auditoria`, `notificaciones
 
 `personas` admite `ci`, `nombre`, `edificio_id`, `tipo` (`ITEM`/`CONTRATO`) y `activo`. `edificios` admite `nombre` y `activo`. `auditoria` y `notificaciones` admiten fechas `desde`/`hasta`.
 
+`personas/buscar` admite `q` (obligatorio, 2–100 caracteres), `activo` (default `true`), `page` y `per_page` (1–100, default 15).
+
 ### 5.2 CI y complemento
 
 - `ci` solo admite dígitos (`^\d{1,20}$`) y conserva ceros a la izquierda.
 - `ci_complemento` es opcional, máximo 10 caracteres (`A-Z`, `a-z`, `0-9`, `-`) y se normaliza a mayúsculas.
 - La unicidad es por la pareja `(ci, ci_complemento)`: `1234567` y `1234567-1A` pueden coexistir.
+
+### 5.3 Búsqueda por CI o nombre
+
+`GET /personas/buscar?q=<término>` unifica la búsqueda del panel:
+
+- Si `q` parece un CI (`123`, `123-1A`, `123 1A`), prioriza el CI exacto y luego los que empiezan con ese valor.
+- Si parece un nombre, exige que todos los tokens aparezcan en `nombre_normalizado` (sin tildes ni mayúsculas) y prioriza el nombre completo exacto.
+- `activo=true` por defecto; `activo=false` devuelve solo las personas dadas de baja lógica.
+- Respuesta paginada estándar con `PersonaResource`.
+- Requiere `personas:read`; el token del bot (`telegram:search`) no tiene acceso.
+
+```bash
+curl "http://127.0.0.1:8000/api/v1/personas/buscar?q=jose%20alvarez&per_page=15" \
+  -H "Authorization: Bearer <token>" \
+  -H "Accept: application/json"
+```
 
 ---
 
@@ -364,8 +391,10 @@ El archivo [`app.http`](app.http) contiene todos los endpoints ordenados por flu
 
 1. `php artisan serve`
 2. Ejecutar el bloque `Login admin` (guarda el token en `{{adminToken}}`).
-3. Ejecutar `Crear persona` antes de las operaciones por ID.
-4. Para el bot, emitir el token y pegarlo en `@botToken`:
+3. Opcional: `php artisan db:seed --class=DemoPersonaSeeder` crea 500 personas para probar la búsqueda.
+4. Ejecutar `Login admin` y luego los bloques `Buscar ...` de la sección 3.
+5. Ejecutar `Crear persona` antes de las operaciones por ID.
+6. Para el bot, emitir el token y pegarlo en `@botToken`:
 
 ```bash
 php artisan app:issue-token bot-telegram@local "app-http-bot" --ability=telegram:search

@@ -27,6 +27,7 @@ class DocumentacionTest extends TestCase
         $contenido = (string) $response->getContent();
 
         $this->assertStringContainsString('openapi: 3.1.0', $contenido);
+        $this->assertStringContainsString('/personas/buscar', $contenido);
         $this->assertStringContainsString('/telegram/personas/buscar', $contenido);
         $this->assertStringContainsString('/importaciones/{importacion}', $contenido);
         $this->assertStringContainsString('bearerAuth', $contenido);

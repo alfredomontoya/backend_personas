@@ -505,5 +505,5 @@ curl -s "$API/../docs/openapi.yaml" -o openapi.yaml
 
 O abra en el navegador:
 
-- <http://127.0.0.1:8000/docs/api>
-- <http://127.0.0.1:8000/docs/openapi.yaml>
+- [http://127.0.0.1:8000/docs/api](http://127.0.0.1:8000/docs/api)
+- [http://127.0.0.1:8000/docs/openapi.yaml](http://127.0.0.1:8000/docs/openapi.yaml)

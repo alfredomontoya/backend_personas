@@ -2,7 +2,7 @@ openapi: 3.1.0
 
 info:
   title: API Personas
-  version: 1.0.0
+  version: 1.1.0
   summary: API REST para registro, consulta e importación de personas.
   description: |
     API stateless autenticada con tokens Bearer (Laravel Sanctum).
@@ -234,6 +234,46 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PersonaResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+
+  /personas/buscar:
+    get:
+      tags: [Personas]
+      summary: Buscar personas por CI o nombre
+      description: |
+        Requiere `personas:read`. Devuelve coincidencias paginadas y prioriza:
+        CI exacto (con o sin complemento) → nombre completo exacto → resto.
+        Si `q` parece un CI, busca por prefijo; si parece un nombre, exige todos
+        los tokens (AND) sin distinguir mayúsculas ni tildes. Por defecto solo
+        devuelve personas activas.
+      operationId: searchPersonas
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: CI, CI con complemento o nombre (2 a 100 caracteres).
+          schema: { type: string, minLength: 2, maxLength: 100 }
+          example: jose alvarez
+        - name: activo
+          in: query
+          description: '`true` (default) solo activas; `false` solo inactivas.'
+          schema: { type: boolean, default: true }
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PerPage'
+      responses:
+        '200':
+          description: Coincidencias paginadas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPersonas'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':

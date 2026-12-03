@@ -6,6 +6,7 @@ use App\Enums\TipoPersona;
 use App\Models\Edificio;
 use App\Models\Persona;
 use Illuminate\Database\Eloquent\Factories\Factory;
+use Illuminate\Support\Str;
 
 class PersonaFactory extends Factory
 {
@@ -13,21 +14,12 @@ class PersonaFactory extends Factory
 
     public function definition(): array
     {
-        $nombres = [
-            'ALFREDO MONTOYA CALDERON',
-            'JOSÉ ÁLVAREZ MÉNDEZ',
-            'MARÍA ÑUÑEZ ESPINOZA',
-            'CARLOS ANDRÉS PÉREZ',
-            'LUZ MARINA GÓMEZ',
-            'ÁNGEL RODRÍGUEZ RUÍZ',
-        ];
-
         return [
             'ci' => (string) fake()->unique()->numberBetween(1000000, 9999999),
             'ci_complemento' => '',
-            'nombre' => fake()->randomElement($nombres).' '.fake()->lastName(),
+            'nombre' => Str::upper(fake()->firstName().' '.fake()->lastName()),
             'fecha_nacimiento' => fake()->date(),
-            'edificio_id' => Edificio::query()->inRandomOrder()->value('id'),
+            'edificio_id' => fn () => Edificio::query()->inRandomOrder()->value('id'),
             'tipo' => fake()->randomElement(TipoPersona::valores()),
             'puesto' => fake()->randomElement(['TECNICO', 'ANALISTA', 'AUDITOR', 'COORDINADOR']),
             'activo' => true,

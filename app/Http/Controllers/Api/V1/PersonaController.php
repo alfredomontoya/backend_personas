@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Persona\BuscarPersonaRequest;
 use App\Http\Requests\Persona\IndexPersonaRequest;
 use App\Http\Requests\Persona\StorePersonaRequest;
 use App\Http\Requests\Persona\UpdatePersonaRequest;
 use App\Http\Resources\PersonaResource;
 use App\Http\Responses\ApiResponse;
 use App\Models\Persona;
+use App\Services\BusquedaPersonaService;
 use App\Services\PersonaService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +25,23 @@ class PersonaController extends Controller
         $resultado = $this->personas->listar($request->validated());
 
         return ApiResponse::paginated($resultado, PersonaResource::class, 'Personas obtenidas correctamente.');
+    }
+
+    public function buscar(BuscarPersonaRequest $request, BusquedaPersonaService $busqueda): JsonResponse
+    {
+        $datos = $request->validated();
+
+        $resultado = $busqueda->buscarCoincidencias(
+            (string) $datos['q'],
+            (int) ($datos['per_page'] ?? 15),
+            (bool) ($datos['activo'] ?? true),
+        );
+
+        $mensaje = $resultado->total() > 0
+            ? 'Coincidencias encontradas.'
+            : 'No se encontraron coincidencias.';
+
+        return ApiResponse::paginated($resultado, PersonaResource::class, $mensaje);
     }
 
     public function show(Persona $persona): JsonResponse

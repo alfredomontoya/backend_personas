@@ -47,7 +47,5 @@ class PersonaSeeder extends Seeder
                 'activo' => false,
             ]
         );
-
-        Persona::factory()->count(25)->create();
     }
 }
