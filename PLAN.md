@@ -451,5 +451,28 @@ PLAN.md
 | MySQL runtime | `personas_app` | ver `.env` |
 | MySQL migraciones | `personas_migrator` | ver `.env` |
 
+### Fase 2 — COMPLETADA
+- **Autenticación por token** (`POST /api/v1/auth/token`): valida email/password con `Hash::check`, usuario `activo`, y emite token Sanctum con las abilities del rol. Respuesta genérica `401` ante credenciales inválidas (no revela si el correo existe).
+- **Endpoints de sesión**: `GET /api/v1/auth/me` y `POST /api/v1/auth/logout` (revoca solo el token actual). Verificado por HTTP real: `401` al reutilizar un token revocado.
+- **Escalamiento de privilegios bloqueado**: el cliente puede pedir un subconjunto de abilities, pero se intersecta con las del rol; si el resultado queda vacío → `422` y no se crea token. Probado: `consulta` no puede pedir `personas:write`.
+- **Middleware de abilities**: alias `abilities` y `ability` (Sanctum) + respuestas JSON `403` coherentes. Se corrigió que Laravel transforma `AuthorizationException` en `AccessDeniedHttpException` antes de los callbacks `render`.
+- **Middleware de Telegram**: `telegram.allowed` exige ability `telegram:search`, cabecera `X-Telegram-User-Id` numérica y usuario en `telegram_usuarios_autorizados` (o allowlist opcional). `telegram.signature` valida HMAC-SHA256 `{timestamp}.{body}` con tolerancia configurable (defensa en profundidad).
+- **Rate limiting** (`AppServiceProvider`):
+  - `public` → 30/min por IP.
+  - `login` → 5/min por email+IP (probado: `429` con `Retry-After`).
+  - `telegram` → 60/min y 300/h por usuario+token.
+  - `admin` / `normal` → 120/min por usuario.
+  - `import` → 5/min por usuario.
+- **Headers de seguridad** en toda la API: `X-Content-Type-Options`, `X-Frame-Options: DENY`, `Referrer-Policy`, CSP, `Permissions-Policy`, `Cache-Control: no-store`. Verificados por HTTP real.
+- **CORS** con orígenes explícitos desde `.env` (`CORS_ALLOWED_ORIGINS`), sin comodín.
+- **Errores JSON homogéneos**: `401`, `403`, `404`, `405`, `422`, `429` con formato `{success, message, errors|retry_after}`.
+- **Comandos**:
+  - `php artisan app:issue-token {email} {device_name} --ability=* --expires=` → probado real, abilities intersectadas con el rol.
+  - `php artisan app:revoke-token {email} --id=|--all` → probado real (revoca y reporta token inexistente).
+  - `php artisan app:purge-telegram-logs` → retención configurable; programado diariamente.
+  - `sanctum:prune-expired` programado diariamente.
+- **Configuración sin secretos en código**: vigencia de tokens movida a `config/tokens.php` (usa `.env`) para no depender de `env()` con configuración cacheada.
+- **Pruebas**: `php artisan test` → **26 tests, 75 assertions, 0 fallos** (auth, abilities admin/consulta, Telegram autorizado/no autorizado, firma HMAC válida/inválida/expirada, rate limit).
+
 ### Próximo paso
-Fase 2 — autenticación y seguridad: `/auth/token`, abilities por rol, middleware, rate limiting, headers, comandos de tokens y pruebas de autorización cruzada (admin vs. consulta vs. bot).
+Fase 3 — dominio de personas y edificios: Form Requests, Policies, servicios de aplicación, CRUD admin, búsqueda para `consulta`, auditoría y notificaciones de registro/edición, con pruebas de autorización cruzada sobre endpoints reales.
