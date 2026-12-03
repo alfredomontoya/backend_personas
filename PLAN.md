@@ -1,0 +1,454 @@
+# Plan de ejecución — API REST de Personas (Laravel 13)
+
+> Basado en `promt.md`. Este plan convierte los requisitos en etapas ejecutables, con criterios de aceptación verificables.
+> **Eje central:** conexión segura y autenticación en dos planos: (a) acceso a la API con tokens Bearer + abilities + rate limiting, y (b) conexión a MySQL con usuario de mínimo privilegio y secretos fuera del código.
+
+---
+
+## 1. Diagnóstico del entorno (verificado, no asumido)
+
+| Componente | Estado verificado |
+|---|---|
+| Directorio `D:\progra\backend-personas` | Solo contiene `promt.md`. **No hay proyecto Laravel ni repo Git.** |
+| PHP | 8.3.28 CLI (ZTS), cumple `^8.3` que exige Laravel 13. |
+| Extensiones PHP | `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `json`, `bcmath`, `fileinfo`, `gd`, `zip`, `intl` presentes. |
+| Composer | 2.10.2. |
+| Node / npm | 24.19.0 / npm disponible. |
+| MySQL | 8.4.7 en `C:\wamp64\bin\mysql\mysql8.4.7\bin\mysql.exe`; puerto **3306 abierto**. `mysql` **no está en el PATH**. |
+| Laravel 13 | Disponible (v13.45.0), requiere `php: ^8.3`. |
+
+**Consecuencias para el plan:**
+- Hay que crear el esqueleto Laravel dentro de un directorio no vacío: se genera en una carpeta temporal y se mueve, conservando `promt.md`.
+- Inicializar Git desde el inicio (el prompt lo exige y hoy no existe).
+- Usar la ruta absoluta de MySQL o agregarla al PATH para las verificaciones manuales.
+- Crear la base de datos y un usuario dedicado (no usar `root`) antes de migrar.
+
+---
+
+## 2. Alcance y decisiones de arquitectura
+
+### 2.1 Estructura general
+- Laravel 13 + API REST versionada (`/api/v1`), sin vistas.
+- MySQL 8.4 con `utf8mb4` / `utf8mb4_0900_ai_ci` (case- y accent-insensitive nativo).
+- Autenticación: **Sanctum personal access tokens** (Bearer). Sesiones/cookies deshabilitadas para la API.
+- Capas: `Controller → FormRequest → Service → Model/Repository → API Resource`. Sin lógica de negocio en controladores.
+- Respuestas JSON homogéneas con `success`, `message`, `data`, `meta`/`pagination` y errores con `errors`.
+- OpenAPI 3.1 + Swagger UI vía `dedoc/scramble` (genera desde rutas y Form Requests). *Fallback:* `darkaonline/l5-swagger` si Scramble no soporta Laravel 13 al momento de instalar.
+- Excel: `maatwebsite/excel` si es compatible con Laravel 13; *fallback* `phpoffice/phpspreadsheet` + `league/csv` con un `ImportService` propio.
+- Cola: `database` driver para importaciones pesadas (sin Redis obligatorio).
+
+### 2.2 Arquitectura de autenticación (decisión clave)
+No se usan tokens “mágicos” ni secretos en código. Se modelan **identidades de servicio** y **abilities**:
+
+| Identidad | Rol | Uso | Abilities |
+|---|---|---|---|
+| `admin@local` | `admin` | Administrador: registra, edita, desactiva/elimina y consulta notificaciones de registro/edición | `personas:read`, `personas:write`, `edificios:read`, `edificios:write`, `import:run`, `auditoria:read`, `notificaciones:read` |
+| `usuario@local` | `consulta` | Usuario normal: **solo búsquedas/lectura**, sin escritura ni notificaciones | `personas:read` |
+| `bot-telegram@local` | `service` | Bot de Telegram: solo búsqueda especializada | `telegram:search` |
+
+**Reglas de autorización explícitas (criterio de aceptación):**
+- El **administrador** es el único que puede `POST/PUT/PATCH/DELETE` en personas y edificios, importar y leer notificaciones/auditoría.
+- El **usuario normal** solo puede ejecutar búsquedas y lecturas (`GET /personas`, `GET /personas/{id}`, `GET /edificios`). Cualquier intento de escritura o de abrir notificaciones → `403`.
+- El **bot** solo puede llamar `GET /telegram/personas/buscar`; cualquier otra ruta → `403`.
+- La autorización se aplica por **ability del token**, no por ocultar rutas. Se prueba explícitamente en la suite (403 cruzados entre los tres roles).
+
+- Cada token se emite con **abilities** y **expiración**. Sanctum guarda solo el hash; el texto plano se muestra una única vez.
+- Se prohíbe a `bot-telegram` cualquier ruta de escritura, aunque conozca la URL: la autorización es por ability, no por ruta oculta.
+- Los tokens de servicio se emiten con un comando artisan, nunca en seeders ni en `.env`.
+
+---
+
+## 3. Diseño de seguridad (núcleo del requerimiento)
+
+### 3.1 Capas de seguridad de la conexión
+1. **TLS/HTTPS**: `URL::forceScheme('https')` en producción, HSTS, cookies `Secure`/`HttpOnly`/`SameSite=Lax` (aunque la API no use cookies), `TrustProxies` configurado para el proxy real.
+2. **Sanctum Bearer token**: `Authorization: Bearer <token>`; tokens hasheados en BD, expiración y revocación individual.
+3. **Abilities por token**: middleware `auth:sanctum` + `abilities:...` (nativo de Sanctum) en cada grupo de rutas.
+4. **Rate limiting** nombrado por canal (ver 3.4).
+5. **Cabeceras de hardening** (middleware `SecurityHeaders`): `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Content-Security-Policy: default-src 'none'`, `Cache-Control: no-store` en respuestas con datos personales.
+6. **CORS cerrado**: solo orígenes explícitos en `config/cors.php`; sin `*` en producción.
+7. **Errores sin filtración**: `APP_DEBUG=false` en producción; `Handler` devuelve JSON genérico, sin trazas ni SQL.
+8. **Límite de payload y validación estricta**: Form Requests con `max`, `regex`, `exists`, `Enum`; sin `$request->all()` en `create/update`.
+
+### 3.2 Doble autenticación para Telegram (recomendada)
+El bot no se autentica solo con el token; se valida también la identidad del usuario final:
+1. `Authorization: Bearer <token del bot>` → autentica el servicio.
+2. `X-Telegram-User-Id: <id>` → identifica al usuario de Telegram.
+3. Middleware `EnsureTelegramUserAllowed` compara el ID contra `telegram_usuarios_autorizados` (y/o allowlist en config). Si no está autorizado → `403`.
+4. **Firma HMAC opcional por request** (defensa en profundidad): `X-Telegram-Signature: HMAC-SHA256(timestamp + "." + rawBody, TELEGRAM_WEBHOOK_SECRET)` + `X-Telegram-Timestamp` con ventana de ±300 s y protección anti-replay. Activable por config (`TELEGRAM_SIGNATURE_ENABLED`).
+5. Todo se registra en `telegram_consultas` (token usado, usuario de Telegram, término, cantidad de resultados, IP, fecha).
+
+### 3.3 Matriz endpoint ↔ autenticación ↔ ability
+
+| Endpoint | Auth | Ability | Rate limit |
+|---|---|---|---|
+| `POST /api/v1/auth/token` | Público (credenciales) | — | `login` 5/min por IP+email |
+| `POST /api/v1/auth/logout` | Sanctum | — (revoca token actual) | `admin` |
+| `GET /api/v1/auth/me` | Sanctum | — | `admin` |
+| `GET /api/v1/personas`, `GET /api/v1/personas/{id}` | Sanctum | `personas:read` (admin **y** usuario normal) | `admin` / `normal` |
+| `POST/PUT/PATCH/DELETE /api/v1/personas*` | Sanctum | `personas:write` (**solo admin**) | `admin` |
+| `GET /api/v1/edificios`, `GET /api/v1/edificios/{id}` | Sanctum | `edificios:read` (admin **y** usuario normal) | `admin` / `normal` |
+| `POST/PUT/DELETE /api/v1/edificios*` | Sanctum | `edificios:write` (**solo admin**) | `admin` |
+| `GET /api/v1/notificaciones`, `PATCH /api/v1/notificaciones/{id}/leida` | Sanctum | `notificaciones:read` (**solo admin**) | `admin` |
+| `GET /api/v1/auditoria` | Sanctum | `auditoria:read` (**solo admin**) | `admin` |
+| `POST /api/v1/importaciones` | Sanctum | `import:run` (**solo admin**) | `import` 5/min |
+| `GET /api/v1/importaciones/{id}` | Sanctum | `import:run` (**solo admin**) | `admin` |
+| `GET /api/v1/telegram/personas/buscar` | Sanctum + Telegram | `telegram:search` (**solo bot**) | `telegram` 60/min por usuario TG |
+| `GET /api/v1/health` (opcional) | Público | — | `public` 30/min |
+
+> **Usuario normal = solo búsquedas:** obtiene `personas:read` y `edificios:read`, pero no `personas:write`, ni `notificaciones:read`, ni `auditoria:read`, ni `import:run`. Sus tokens se emiten únicamente con esas dos abilities y el middleware `abilities:` las exige por ruta.
+
+> Ninguna ruta de datos queda pública. La única pública es la emisión de token (con credenciales + rate limit) y, si se aprueba, health.
+
+### 3.4 Rate limiting (named limiters en `AppServiceProvider`)
+- `login`: 5 por minuto por `IP|email` → `429` con `Retry-After`.
+- `telegram`: 60 por minuto por `telegram_user_id + token_id`; 300/hora como techo.
+- `admin`: 120 por minuto por usuario.
+- `import`: 5 por minuto por usuario.
+- `public`: 30 por minuto por IP.
+- Respuesta 429 en JSON (`success=false`, `message`, `retry_after`) y cabeceras `X-RateLimit-*`.
+
+### 3.5 Ciclo de vida de tokens
+- Comando `php artisan app:issue-token {user} --name= --abilities= --expires=` (idempotente, no imprime el token en logs).
+- Expiración: bot 365 días (rotación programada); admin 30 días; viewer 30 días.
+- `POST /auth/logout` revoca el token actual; comando `app:revoke-token` para emergencias.
+- Auditoría de emisión/revocación en log de aplicación (sin token).
+- `SANCTUM_TOKEN_EXPIRATION` configurable; job/command de limpieza de tokens expirados.
+
+### 3.6 Conexión segura a MySQL
+- **Usuario dedicado** `personas_app` con grants mínimos: `SELECT, INSERT, UPDATE, DELETE` sobre el esquema; sin `DROP`, `ALTER`, `GRANT`, `FILE`, `SUPER`. Migraciones con un usuario distinto o en ventana controlada.
+- Contraseña fuerte generada y almacenada solo en `.env` (nunca en Git, seeders, docs ni código).
+- `DB_HOST=127.0.0.1`, `DB_CHARSET=utf8mb4`, `DB_COLLATION=utf8mb4_0900_ai_ci`, `PDO::ATTR_EMULATE_PREPARES=false` (prepared statements reales).
+- `local_infile=OFF`; `bind-address=127.0.0.1` en MySQL local.
+- TLS opcional para MySQL si la BD deja de ser local: `MYSQL_ATTR_SSL_CA` + `DB_SSL=true` en `config/database.php`.
+- `.env.example` completo sin secretos; `.gitignore` cubre `.env`, `*.key`, storage.
+
+### 3.7 Auditoría y privacidad
+- Tabla `auditoria_personas`: persona, usuario, acción (`creado|actualizado|desactivado|eliminado|restaurado`), `valores_anteriores` (JSON), `valores_nuevos` (JSON), IP, user agent, timestamp.
+- Se excluyen del JSON campos sensibles innecesarios; la fecha de nacimiento solo se audita como “cambió/no cambió” si se decide minimizar.
+- `telegram_consultas`: término, cantidad de resultados, usuario TG, token, IP, fecha; retención configurable (90 días) con comando de purga.
+- La búsqueda de Telegram **nunca** devuelve `fecha_nacimiento` ni IDs internos innecesarios.
+
+---
+
+## 4. Modelo de datos
+
+### 4.1 `edificios`
+`id`, `nombre` (único, 150), `descripcion` (nullable), `activo` (bool, default true), timestamps, `deleted_at` (soft deletes).
+
+### 4.2 `personas`
+| Campo | Tipo | Regla |
+|---|---|---|
+| `id` | BIGINT UNSIGNED PK | |
+| `ci` | VARCHAR(30) | Obligatorio, preserva ceros, `regex` configurable |
+| `ci_complemento` | VARCHAR(10) NOT NULL DEFAULT '' | Política de complementos; índice único `(ci, ci_complemento)` |
+| `nombre` | VARCHAR(180) | Obligatorio |
+| `nombre_normalizado` | VARCHAR(180) | Minúsculas, sin tildes, espacios colapsados; índice |
+| `fecha_nacimiento` | DATE | Nullable |
+| `edificio_id` | BIGINT UNSIGNED | Nullable, FK `nullOnDelete` |
+| `tipo` | ENUM('ITEM','CONTRATO') | Obligatorio |
+| `puesto` | VARCHAR(180) | Nullable |
+| `activo` | BOOLEAN | Default true |
+| `created_at`, `updated_at`, `deleted_at` | | SoftDeletes |
+
+Índices: `UNIQUE(ci, ci_complemento)`, `INDEX(activo)`, `INDEX(edificio_id)`, `INDEX(tipo)`, `INDEX(nombre_normalizado)`.
+
+> `ci_complemento` se define `NOT NULL DEFAULT ''` en lugar de `NULL` porque MySQL permite duplicados en índices únicos cuando hay `NULL`.
+
+### 4.3 `auditoria_personas`
+`id`, `persona_id` (FK nullOnDelete), `user_id` (FK nullOnDelete), `accion` ENUM, `valores_anteriores` JSON null, `valores_nuevos` JSON null, `ip` VARCHAR(45), `user_agent` VARCHAR(255), `created_at`. Índices por `persona_id` y `created_at`.
+
+### 4.4 `telegram_usuarios_autorizados`
+`id`, `telegram_user_id` BIGINT UNIQUE, `nombre` VARCHAR(120) null, `activo` bool, timestamps.
+
+### 4.5 `telegram_consultas`
+`id`, `telegram_user_id` BIGINT null, `personal_access_token_id` FK nullOnDelete, `termino` VARCHAR(190), `resultados` INT, `ip` VARCHAR(45), `created_at`. Índices por fecha y usuario.
+
+### 4.6 `importaciones` / `importacion_errores`
+- `importaciones`: `id`, `user_id`, `archivo_nombre`, `archivo_hash` (SHA-256, evita reimportar), `total_filas`, `insertadas`, `actualizadas`, `con_error`, `estado` (`pendiente|procesando|completada|fallida`), `resumen` JSON, timestamps.
+- `importacion_errores`: `id`, `importacion_id` FK cascade, `fila` INT, `columna` VARCHAR(80) null, `mensaje` VARCHAR(255), `datos` JSON null.
+
+### 4.7 `notificaciones`
+Registro de eventos de **registro y edición** de personas, consumible solo por el administrador.
+
+`id`, `persona_id` (FK nullOnDelete), `user_id` (actor, FK nullOnDelete), `tipo` ENUM(`registro`,`edicion`,`desactivacion`,`eliminacion`), `titulo` VARCHAR(150), `mensaje` VARCHAR(500), `datos` JSON null (campos cambiados, sin datos sensibles innecesarios), `leida` BOOLEAN default false, `created_at`. Índices por `leida`, `tipo` y `created_at`.
+
+### 4.8 `users`
+Tabla estándar de Laravel + `role` ENUM(`admin`,`consulta`,`service`) + `activo`. Sin registro público. Seeders crean:
+- `admin@local` / contraseña generada e impresa una sola vez (o tomada de `.env` local, nunca versionada).
+- `usuario@local` / contraseña generada, rol `consulta`.
+- `bot-telegram@local` / contraseña aleatoria inutilizable (solo tokens).
+
+---
+
+## 5. Fases de ejecución
+
+Cada fase termina con un entregable verificable. No se avanza sin cumplir el criterio de aceptación.
+
+### Fase 0 — Bootstrap del proyecto (≈ medio día)
+**Tareas**
+1. `git init` y `.gitignore` (`.env`, `vendor`, `node_modules`, `storage/*.key`, `*.log`).
+2. Crear Laravel 13 en carpeta temporal y mover el contenido al proyecto conservando `promt.md`.
+3. `php artisan install:api` (instala y publica Sanctum).
+4. Configurar `.env` local y `.env.example` sin secretos.
+5. Crear BD `backend_personas` (utf8mb4) y BD de test `backend_personas_test`; crear usuario `personas_app` con grants mínimos.
+6. Instalar `dedoc/scramble` (o fallback) y `maatwebsite/excel` (o fallback).
+
+**Criterio de aceptación:** `php artisan about` corre, `php artisan migrate` ejecuta migraciones base y `GET /api/v1/health` (si se aprueba) responde 200.
+
+**Comandos de referencia (PowerShell)**
+```powershell
+composer create-project laravel/laravel:^13.0 backend-tmp --no-interaction
+# mover contenido de backend-tmp a la raíz conservando promt.md, luego eliminar backend-tmp
+git init
+php artisan install:api
+& "C:\wamp64\bin\mysql\mysql8.4.7\bin\mysql.exe" -u root -p -e "CREATE DATABASE backend_personas CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci; CREATE DATABASE backend_personas_test CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;"
+```
+
+---
+
+### Fase 1 — Diseño de datos y migraciones (≈ 1 día)
+**Tareas**
+1. Migraciones en orden: `edificios`, `personas`, `auditoria_personas`, `telegram_usuarios_autorizados`, `telegram_consultas`, `importaciones`, `importacion_errores`, `users.role`.
+2. Modelos con `$fillable`, casts (`fecha_nacimiento → date`, `activo → bool`, JSON → array), SoftDeletes y relaciones.
+3. `nombre_normalizado` mantenido por un `PersonaObserver` (`saving`) usando un helper `Normalizer::texto()` (minúsculas + `Str::ascii` + colapso de espacios).
+4. Seeders: 3 edificios, ~30 personas con tildes/mayúsculas/ceros iniciales, **usuarios `admin` y `consulta`** (contraseñas generadas fuera del repo), usuario de servicio `bot-telegram` y 3 usuarios de Telegram autorizados.
+5. Factory de personas para tests.
+
+**Criterio de aceptación:** `migrate:fresh --seed` sin errores; `unique(ci, ci_complemento)` rechaza duplicados; un CI `"00123"` se conserva como texto.
+
+---
+
+### Fase 2 — Autenticación y seguridad (≈ 2 días) ← *núcleo del pedido*
+**Tareas**
+1. Sanctum: `HasApiTokens`, guard `sanctum`, `SANCTUM_TOKEN_EXPIRATION`, limpieza de tokens expirados.
+2. `POST /api/v1/auth/token` (email + password + `device_name`) con Form Request, `Hash::check`, rate limiter `login`, respuesta con token + abilities + expiración; nunca revela si el email existe.
+3. `POST /api/v1/auth/logout`, `GET /api/v1/auth/me`.
+4. Comando `app:issue-token` y `app:revoke-token`.
+5. Middleware: `EnsureTelegramUserAllowed`, `SecurityHeaders`, `ForceJsonResponse`; registrar alias y grupos en `bootstrap/app.php`.
+6. Rate limiters nombrados (`login`, `telegram`, `admin`, `import`, `public`) con respuesta JSON 429.
+7. CORS restringido, `TrustProxies`, `URL::forceScheme('https')` en producción, `APP_DEBUG=false`.
+8. Config `config/telegram.php` (allowlist, HMAC, ventana de tiempo, retención de consultas) alimentada por `.env`.
+9. Tests: 401 sin token, 401 token inválido/expirado, 403 ability insuficiente, 403 usuario Telegram no autorizado, 429 por rate limit, revocación en logout, HMAC inválido.
+
+**Criterio de aceptación:** todas las rutas privadas devuelven `401/403` sin credenciales válidas; el token del bot **no** puede escribir; el rate limit responde `429` con `Retry-After`; ningún secreto aparece en `git grep`.
+
+---
+
+### Fase 3 — CRUD de edificios y personas (≈ 2 días)
+**Tareas**
+1. `EdificioController` + `EdificioService` + Form Requests (`Store/Update`) + `EdificioResource` + Policy.
+2. `PersonaController` (index, show, store, update, patch, destroy) + `PersonaService` + Resources (`PersonaResource`, `PersonaCollection`) + Policy.
+3. Filtros en `index`: `ci`, `nombre`, `edificio_id`, `tipo`, `activo`, `per_page` (1–100), `sort` permitido por whitelist.
+4. `PUT` reemplaza campos permitidos con validación completa; `PATCH` valida solo enviados (`sometimes`).
+5. `DELETE` = desactivación lógica + SoftDelete; nunca borra auditoría.
+6. Registro automático en `auditoria_personas` desde el Service (creación, actualización con diff, desactivación, eliminación).
+7. `GET /api/v1/auditoria` paginado, solo `auditoria:read` y sin datos sensibles innecesarios.
+8. Notificaciones: `GET /api/v1/notificaciones` (filtros `leida`, `tipo`, rango de fechas) y `PATCH /api/v1/notificaciones/{id}/leida`, solo `notificaciones:read`. Se generan automáticamente en `registro` y `edicion` desde `PersonaService`/Observer.
+9. Tests de validación de CI, duplicados, filtros, paginación, autorización y auditoría.
+
+**Criterio de aceptación:** CRUD completo con `200/201/204/422/404`; cada mutación genera exactamente una fila de auditoría; `DELETE` no elimina físicamente.
+
+---
+
+### Fase 4 — Búsqueda especializada para Telegram (≈ 1.5 días)
+**Tareas**
+1. `Telegram\PersonaController@buscar` + `BusquedaPersonaService` + `BuscarPersonaRequest` (`q` obligatorio 2–100, `per_page` ≤ 10, `page` ≥ 1).
+2. Estrategia por prioridad, en una sola consulta o mínimo de consultas:
+   - **1.º** CI exacto (`ci + complemento` normalizados) → corta.
+   - **2.º** CI parcial por prefijo (`LIKE 'q%'`, usa índice) y nombre completo/parcial con todos los tokens (`LIKE '%token%'` sobre `nombre_normalizado`).
+   - Solo `activo = true` y `deleted_at IS NULL`; `with('edificio:id,nombre')` para evitar N+1.
+3. Normalización de `q`: trim, colapso de espacios, `Str::ascii` + `lower` para nombres; se conservan ceros y guiones para CI.
+4. Orden: CI exacto → coincidencia de nombre completa → resto por `nombre`; `paginate(per_page)`.
+5. Respuesta exacta del prompt (`success`, `message`, `total`, `data`, `pagination`), sin `fecha_nacimiento` ni IDs sensibles.
+6. Registro en `telegram_consultas` (sin bloquear la respuesta si falla el log).
+7. Tests: CI completo, CI parcial, nombre completo, parte del nombre, mayúsculas/tildes, sin resultados, paginación, exclusión de inactivos, `per_page > 10` → 422, usuario TG no autorizado, rate limit.
+
+**Criterio de aceptación:** los 4 modos de búsqueda funcionan con acentos y mayúsculas; una consulta no dispara más de 2–3 queries; la respuesta coincide con el contrato del prompt.
+
+---
+
+### Fase 5 — Importación XLSX/CSV (≈ 2 días)
+**Tareas**
+1. `POST /api/v1/importaciones` (multipart, máx. 10 MB; `mimes:xlsx,csv,txt`), `ImportacionService` + Job en cola `database`.
+2. Validación por fila: columnas obligatorias (`ci`, `nombre`, `tipo`), CI válido, `tipo ∈ {ITEM, CONTRATO}`, edificio existente (por nombre o ID), duplicados intra-archivo y contra BD.
+3. Upsert controlado por `(ci, complemento)`; cada error se guarda en `importacion_errores` sin abortar el resto.
+4. Resumen final: total, insertadas, actualizadas, con error, duración, hash del archivo (bloquea reimportación idéntica).
+5. `GET /api/v1/importaciones/{id}` para consultar estado y errores por fila.
+6. Tests con fixtures XLSX y CSV: archivo válido, columnas faltantes, tipo inválido, edificio inexistente, duplicados, fila corrupta aislada.
+
+**Criterio de aceptación:** un archivo con errores parciales importa las filas válidas y reporta las inválidas por fila; el job es reintentable y no duplica registros.
+
+---
+
+### Fase 6 — Documentación (≈ 1 día)
+**Tareas**
+1. `README.md`: instalación, requisitos, configuración MySQL, variables de entorno, migraciones/seeders, autenticación, endpoints, códigos HTTP, errores, integración Telegram.
+2. `API_EXAMPLES.md` con `curl` para: obtener token, CRUD, búsqueda Telegram, importación y casos 401/403/422/429.
+3. OpenAPI 3.1 + Swagger UI en `/docs/api` (o `/api/documentation`), protegido en producción o con `APP_ENV` controlado.
+4. `SECURITY.md` breve: modelo de tokens, rotación, mínimo privilegio, HMAC de Telegram, retención de logs.
+5. Documentar decisiones técnicas (complemento de CI, collation, estrategia de búsqueda).
+
+**Criterio de aceptación:** un tercero puede levantar el proyecto solo con el README; Swagger refleja todas las rutas y esquemas de error.
+
+---
+
+### Fase 7 — Pruebas y calidad (≈ 1.5 días)
+**Tareas**
+1. Suite completa (ver §6) con base de datos de test separada.
+2. `php artisan test --coverage` (o `--parallel`) y corrección de fallos.
+3. Pint (`vendor/bin/pint --test`) y análisis estático opcional (Larastan).
+4. Prueba de humo manual con `php artisan serve` + `curl` reales; registrar salidas reales.
+5. Revisión de seguridad: `git grep` de secretos, `APP_DEBUG`, CORS, headers, permisos MySQL.
+
+**Criterio de aceptación:** 100 % de tests en verde, sin secretos en el repo, sin queries N+1 en búsqueda/índice.
+
+---
+
+### Fase 8 — Cierre y entrega (≈ medio día)
+**Tareas**
+1. Informe final: funcionalidades, endpoints, matriz de permisos, resultados reales de pruebas, decisiones y pendientes.
+2. Commit final con mensaje convencional y tag `v1.0.0`.
+3. Checklist de despliegue (usuario MySQL, `APP_KEY`, `config:cache`, `route:cache`, `migrate --force`, queue worker, scheduler de purga).
+
+**Criterio de aceptación:** `PLAN.md` actualizado con el estado real de cada fase e informe final adjunto.
+
+---
+
+## 6. Matriz de pruebas (mínimo exigido)
+
+| # | Prueba | Tipo |
+|---|---|---|
+| 1 | Registro de persona válido / inválido | Feature |
+| 2 | Actualización PUT/PATCH y validación parcial | Feature |
+| 3 | CI con ceros iniciales y formato inválido | Feature |
+| 4 | Duplicado exacto de CI + complemento | Feature |
+| 5 | Búsqueda CI exacto / parcial | Feature |
+| 6 | Búsqueda nombre completo / parcial | Feature |
+| 7 | Mayúsculas y tildes | Feature |
+| 8 | Paginación y `per_page` máximo | Feature |
+| 9 | Filtro por edificio, tipo y activo | Feature |
+| 10 | Exclusión de inactivos/eliminados | Feature |
+| 11 | Token del bot válido / ausente / expirado | Feature |
+| 12 | Bot intentando escribir → 403 | Feature |
+| 13 | Usuario Telegram no autorizado → 403 | Feature |
+| 14 | Rate limit → 429 + `Retry-After` | Feature |
+| 15 | Firma HMAC inválida → 401 | Feature |
+| 16 | Importación XLSX/CSV válida y con errores | Feature/Job |
+| 17 | Auditoría generada en cada mutación | Feature |
+| 18 | Logout revoca el token | Feature |
+| 19 | Admin crea/edita/elimina y lee notificaciones | Feature |
+| 20 | Usuario normal solo busca: escritura y notificaciones → 403 | Feature |
+| 21 | Notificación generada en registro y en edición | Feature |
+
+---
+
+## 7. Estructura de archivos objetivo
+
+```
+app/
+  Console/Commands/{IssueToken,RevokeToken,PurgeTelegramLogs}.php
+  Enums/{TipoPersona,AccionAuditoria,EstadoImportacion,Rol}.php
+  Http/
+    Controllers/Api/V1/{AuthController,PersonaController,EdificioController,AuditoriaController,ImportacionController,NotificacionController}.php
+    Controllers/Api/V1/Telegram/PersonaController.php
+    Middleware/{EnsureTelegramUserAllowed,SecurityHeaders,ForceJsonResponse}.php
+    Requests/{Auth,Persona,Edificio,Importacion,Telegram}/*.php
+    Resources/{PersonaResource,EdificioResource,ImportacionResource,UserResource}.php
+  Jobs/ProcesarImportacion.php
+  Models/{User,Persona,Edificio,AuditoriaPersona,TelegramUsuarioAutorizado,TelegramConsulta,Importacion,ImportacionError,Notificacion}.php
+  Observers/PersonaObserver.php
+  Policies/{PersonaPolicy,EdificioPolicy}.php
+  Services/{PersonaService,EdificioService,BusquedaPersonaService,ImportacionService,AuditoriaService,TokenService}.php
+  Support/Normalizer.php
+config/{sanctum,telegram,importacion,cors}.php
+database/migrations/…
+database/seeders/…
+routes/api.php
+tests/Feature/…
+docs/openapi.json
+README.md
+API_EXAMPLES.md
+SECURITY.md
+PLAN.md
+```
+
+---
+
+## 8. Riesgos y mitigaciones
+
+| Riesgo | Impacto | Mitigación |
+|---|---|---|
+| `maatwebsite/excel` sin soporte Laravel 13 | Medio | Fallback `phpspreadsheet` + `league/csv` con servicio propio. |
+| `dedoc/scramble` sin soporte Laravel 13 | Bajo | Fallback `l5-swagger` con anotaciones OpenAPI. |
+| Búsqueda `%nombre%` no usa índice | Medio | Columna `nombre_normalizado` indexada + filtro por tokens; si el volumen crece, índice FULLTEXT con parser `ngram`. |
+| MySQL con `root` en desarrollo | Alto | Usuario `personas_app` de mínimo privilegio; migraciones con usuario distinto. |
+| Tokens de larga duración filtrados | Alto | Expiración, abilities mínimas, revocación, rotación, HMAC en Telegram, rate limit. |
+| Sin repo Git al inicio | Medio | `git init` en Fase 0 y commits por fase. |
+| Importación bloquea request | Medio | Job en cola + estado consultable + reintentos. |
+| Datos personales en logs | Alto | Minimización, retención de 90 días, purga programada, sin fecha de nacimiento en bot. |
+
+---
+
+## 9. Decisiones pendientes de confirmar (con recomendación)
+
+1. **Emisión de tokens:** comando artisan (más seguro) vs. endpoint login email/password vs. ambos. **Recomendado: ambos** — login rate-limited para la app admin y comando para el bot.
+2. **Complemento de CI:** agregar `ci_complemento` (recomendado) vs. un único campo `ci` con `unique`. 
+3. **HMAC de Telegram:** activarlo (recomendado) o dejar solo Bearer + allowlist.
+4. **Firma/uso de `X-Telegram-User-Id`:** confirmar que el bot puede enviarlo; si no, validar solo el token y registrar sin usuario.
+5. **OpenAPI:** Scramble (recomendado, menos mantenimiento) vs. l5-swagger (anotaciones manuales).
+6. **Credenciales MySQL locales:** definir usuario/contraseña; no se escribirán en el repo.
+
+---
+
+## 10. Orden de arranque sugerido
+
+1. Confirmar §9 (o aceptar las recomendaciones).
+2. Ejecutar Fase 0 (bootstrap + BD + usuario MySQL).
+3. Fase 1 → Fase 2 (seguridad) → Fase 3 → Fase 4 → Fase 5 → Fase 6 → Fase 7 → Fase 8.
+
+> Regla de trabajo: al terminar cada fase se ejecutan sus comandos reales, se reportan resultados reales y se actualiza este plan. No se declara una fase completa sin evidencia de ejecución.
+
+---
+
+## 11. Estado real de ejecución (actualizado al ejecutar Fases 0 y 1)
+
+### Fase 0 — COMPLETADA
+- Laravel **13.0.0 / framework v13.45.0** instalado; Sanctum **v4.5.0** mediante `php artisan install:api`.
+- Repo Git inicializado (aún sin commit).
+- `.env` y `.env.example` configurados para MySQL; secretos solo en `.env` (ignorado por Git).
+- MySQL: `backend_personas` y `backend_personas_test` creados con `utf8mb4_0900_ai_ci`.
+- Usuarios MySQL creados:
+  - `personas_app` → `SELECT, INSERT, UPDATE, DELETE, REFERENCES` en `backend_personas` (runtime).
+  - `personas_migrator` → `ALL PRIVILEGES` en `backend_personas` y `backend_personas_test` (DDL/migraciones/tests).
+- **Decisión técnica detectada:** WAMP trae `default_storage_engine = MyISAM`, que no soporta FK/transacciones y limita índices a 1000 bytes. Se forzó `'engine' => 'InnoDB'` en las conexiones `mysql` y `migrator` y se recrearon las BD.
+- `config/database.php`: conexión `migrator`, `PDO::ATTR_EMULATE_PREPARES => false` y soporte opcional de `MYSQL_ATTR_SSL_CA`.
+- `config/sanctum.php`: `guard => []` (API stateless, solo Bearer). La expiración se aplicará **por token** en `TokenService` (la opción global `expiration` sobrescribe `expires_at` y no permite DXM diferenciada).
+- `php artisan migrate --database=migrator --force`: 4 migraciones base OK.
+- `phpunit.xml`: `DB_CONNECTION=migrator`, `DB_DATABASE=backend_personas_test`.
+- `php artisan test`: **2 tests, 2 assertions, 0 fallos** (tests iniciales del esqueleto).
+
+### Fase 1 — COMPLETADA
+- 8 migraciones nuevas aplicadas: `edificios`, `personas`, `auditoria_personas`, `notificaciones`, `telegram_usuarios_autorizados`, `telegram_consultas`, `importaciones`, `importacion_errores`. Todas InnoDB.
+- `users` ampliado con `role ENUM(admin,consulta,service)` y `activo`.
+- Modelos, relaciones, casts y `SoftDeletes` creados. `PersonaObserver` normaliza `nombre` (minúsculas, sin tildes, espacios colapsados) y preserva `ci`/`ci_complemento`.
+- Enums: `Rol`, `TipoPersona`, `AccionAuditoria`, `TipoNotificacion`, `EstadoImportacion`.
+- Seeders ejecutados con `migrate:fresh --database=migrator --seed`: **28 personas, 3 edificios, 3 usuarios, 3 usuarios Telegram autorizados**.
+- Usuarios sembrados y abilities verificadas:
+  - `admin@local` → 7 abilities (incluye `notificaciones:read` y escritura).
+  - `usuario@local` → **solo** `personas:read`, `edificios:read`.
+  - `bot-telegram@local` → **solo** `telegram:search`.
+- Normalización verificada: `José ÁLVAREZ Méndez` → `jose alvarez mendez`; CI `0012345` conserva ceros y complemento `1A`.
+- **Corrección aplicada:** el modelo `TelegramUsuarioAutorizado` necesita `$table = 'telegram_usuarios_autorizados'` (el nombre plural derivado automáticamente no coincidía).
+
+### Credenciales iniciales de desarrollo (NO versionar; ya están en `.env`)
+| Uso | Email | Contraseña |
+|---|---|---|
+| Administrador | `admin@local` | `fb8d272cc3684deeb855884500b35e89` |
+| Usuario normal (solo búsquedas) | `usuario@local` | `5a548d9d661b4fb580e7181516082957` |
+| Usuarios Telegram autorizados | IDs `100200300`, `100200301`, `100200302` | — |
+| MySQL runtime | `personas_app` | ver `.env` |
+| MySQL migraciones | `personas_migrator` | ver `.env` |
+
+### Próximo paso
+Fase 2 — autenticación y seguridad: `/auth/token`, abilities por rol, middleware, rate limiting, headers, comandos de tokens y pruebas de autorización cruzada (admin vs. consulta vs. bot).
