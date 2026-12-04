@@ -9,6 +9,8 @@ Crear una aplicación Python independiente en `telegram-bot/` que permita a
 usuarios autorizados de Telegram consultar el directorio de personas mediante
 `GET /api/v1/telegram/personas/buscar`. El único cambio en Laravel fue ampliar el
 contrato de `PersonaBusquedaResource`; no se tocaron rutas, auth ni permisos.
+Además se agregó un módulo opcional de consulta vehicular RUAT con Playwright y
+Firefox, sin automatizar credenciales ni CAPTCHA.
 
 ## 2. Análisis del backend (fuente de verdad)
 
@@ -113,13 +115,28 @@ El bot reenvía el ID real del remitente y deja la decisión final a Laravel.
 | HMAC | Soportado y activable por `.env`; desactivado por defecto |
 | Autorización | Delegada siempre en Laravel |
 | Comandos | `/start`, `/help`, `/id` + texto libre + botones inline |
+| RUAT | Módulo opcional con Playwright async, Firefox persistente y login manual |
+| RUAT entrada | `/vehiculo PLACA`; solo administradores de la allowlist local |
+| RUAT concurrencia | Una sola ventana y un `asyncio.Lock` por consulta |
 | Logs | `logging` estándar; nunca se registran tokens, secretos ni datos personales |
-| Pruebas | `pytest` + `httpx.MockTransport`, sin Laravel en ejecución |
+| Pruebas | `pytest` + `httpx.MockTransport` y dobles de Playwright, sin servicios en ejecución |
 
 ## 4. Estructura de archivos
 
 ```text
 telegram-bot/
+├── automation/
+│   ├── __init__.py
+│   ├── resultados.py
+│   └── ruat/
+│       ├── __init__.py
+│       ├── browser.py
+│       ├── client.py
+│       ├── config.py
+│       ├── exceptions.py
+│       ├── extraction.py
+│       ├── models.py
+│       └── session.py
 ├── bot/
 │   ├── __init__.py
 │   ├── main.py
@@ -132,14 +149,18 @@ telegram-bot/
 │   │   ├── start.py
 │   │   ├── search.py
 │   │   ├── details.py
-│   │   └── help.py
+│   │   ├── help.py
+│   │   └── ruat.py
 │   ├── keyboards/
 │   │   ├── __init__.py
 │   │   └── menus.py
 │   └── utils/
 │       ├── __init__.py
 │       ├── formatters.py
+│       ├── ruat_formatters.py
 │       └── state.py
+├── storage/
+│   └── ruat-profile/
 ├── tests/
 │   ├── __init__.py
 │   ├── test_config.py
@@ -147,7 +168,11 @@ telegram-bot/
 │   ├── test_keyboards.py
 │   ├── test_details.py
 │   ├── test_search.py
-│   └── test_api.py
+│   ├── test_api.py
+│   ├── test_ruat_extraction.py
+│   ├── test_ruat_client.py
+│   ├── test_ruat_formatters.py
+│   └── test_ruat_handlers.py
 ├── .env
 ├── .env.example
 ├── .gitignore
@@ -157,6 +182,8 @@ telegram-bot/
 ├── pytest.ini
 ├── requirements.txt
 ├── requirements-dev.txt
+├── sesion_ruat.py
+├── prueba_firefox.py
 └── run.py
 ```
 
@@ -181,6 +208,10 @@ telegram-bot/
       `PersonaBusquedaResource`, lista resumida, botones por persona,
       paginación con caché, ficha en mensaje nuevo y vencimiento a los
       15 minutos.
+- [x] **Fase 9 — Módulo RUAT**: Playwright async con Firefox persistente,
+      parser de tablas, detección de login/sesión vencida/sin resultados,
+      comandos `/ruat`, `/ruat_login`, `/ruat_estado` y `/vehiculo`, allowlist
+      de administradores, pruebas con dobles y documentación.
 
 ## 6. Comportamiento del bot
 
@@ -207,6 +238,21 @@ telegram-bot/
   búsqueda.”
 - Los mensajes largos se dividen respetando el límite de 4096 caracteres.
 
+### Módulo RUAT
+
+- `/ruat` muestra la ayuda vehicular.
+- `/ruat_login` abre Firefox en la pantalla de autenticación; el usuario ingresa
+  credenciales y CAPTCHA manualmente.
+- `/ruat_estado` navega al menú y comprueba que la sesión persistente siga activa.
+- `/vehiculo PLACA` valida la placa, abre el formulario, envía la consulta y
+  responde con las secciones `Identificación`, `Datos del vehículo` y
+  `Propietario`, más observaciones.
+- Solo los IDs de `RUAT_ADMIN_IDS` o, en su defecto, `TELEGRAM_ADMIN_IDS` pueden
+  usar estos comandos.
+- Las consultas se serializan con un lock y usan una única ventana de Firefox.
+- No se automatizan credenciales ni CAPTCHA; el perfil persistente conserva la
+  sesión entre consultas.
+
 ## 7. Manejo de errores
 
 | Situación | Respuesta al usuario |
@@ -226,10 +272,11 @@ Nunca se muestran credenciales, rutas internas, trazas ni excepciones técnicas.
 
 - `.env` y `venv/` ignorados por Git; `.env.example` sin secretos.
 - El token de BotFather y el token Sanctum son secretos distintos.
-- No se registran tokens, secretos, consultas ni nombres en los logs.
-- No se almacena información personal en archivos locales.
-- La autorización definitiva vive en Laravel, no en el bot.
-- No se exponen comandos administrativos por Telegram.
+- No se registran tokens, secretos, consultas, placas ni nombres en los logs.
+- No se almacenan resultados personales ni vehiculares en archivos locales.
+- El perfil `storage/ruat-profile/` contiene cookies de sesión y está ignorado.
+- La autorización de personas vive en Laravel; los comandos RUAT usan una
+  allowlist local de administradores.
 - Se recomienda rotar el token expuesto actualmente en `app.http`.
 
 ## 9. Pruebas implementadas
@@ -250,6 +297,15 @@ Nunca se muestran credenciales, rutas internas, trazas ni excepciones técnicas.
   `X-Telegram-User-Id`, firma HMAC exacta, `401`, `403`, `422`, `429` (JSON y
   cabecera), `500`, JSON inválido, estructura inesperada, timeout y error de
   conexión.
+- **RUAT extracción**: secciones por `h3`, pares `th/td` y `td/td`, acentos,
+  observaciones, sin resultados, login por campo password/URL y scripts
+  ignorados.
+- **RUAT cliente**: sesión activa/redirigida, login manual, consulta exitosa,
+  sin resultados, campo/enlace faltante, respuesta vacía/desconocida, sesión
+  vencida y URL directa del formulario.
+- **RUAT handlers**: módulo deshabilitado, allowlist, ayuda, placa inválida,
+  consulta exitosa, sin resultados, sin sesión, error controlado/inesperado,
+  apertura de login y estado de sesión.
 
 ## 10. Pendientes y observaciones
 
@@ -263,3 +319,8 @@ Nunca se muestran credenciales, rutas internas, trazas ni excepciones técnicas.
    bot; en ese caso el usuario debe repetir la búsqueda.
 5. La allowlist `TELEGRAM_ALLOWED_USER_IDS` no sustituye a la tabla: el ID debe
    existir en `telegram_usuarios_autorizados`.
+6. La navegación real al formulario RUAT depende del menú autenticado. Se
+   implementó con enlace configurable, `RUAT_QUERY_URL` opcional y selectores
+   CSS ajustables; falta validar esos valores contra la sesión real del RUAT.
+7. El perfil de Firefox no debe copiarse entre equipos: contiene cookies de
+   sesión del RUAT.

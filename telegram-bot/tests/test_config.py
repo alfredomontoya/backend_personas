@@ -15,6 +15,18 @@ ENV_NAMES = [
     "TELEGRAM_WEBHOOK_SECRET",
     "API_TIMEOUT",
     "LOG_LEVEL",
+    "RUAT_ENABLED",
+    "RUAT_ADMIN_IDS",
+    "RUAT_PROFILE_DIR",
+    "RUAT_HEADLESS",
+    "RUAT_TIMEOUT_MS",
+    "RUAT_LOGIN_URL",
+    "RUAT_MENU_URL",
+    "RUAT_QUERY_URL",
+    "RUAT_QUERY_LINK_TEXT",
+    "RUAT_RESULT_HEADING",
+    "RUAT_PLATE_SELECTOR",
+    "RUAT_SUBMIT_SELECTOR",
 ]
 
 
@@ -49,6 +61,12 @@ def test_carga_minima_con_defaults(
     assert settings.signature_enabled is False
     assert settings.webhook_secret == ""
     assert settings.log_level == "INFO"
+    assert settings.ruat_enabled is False
+    assert settings.ruat_admin_ids == ()
+    assert settings.ruat_profile_dir.name == "ruat-profile"
+    assert settings.ruat_headless is False
+    assert settings.ruat_timeout_ms == 20_000
+    assert settings.ruat_query_url is None
 
 
 def test_falta_el_token_del_bot(
@@ -196,3 +214,101 @@ def test_log_level_invalido(
 
     with pytest.raises(ConfigError, match="LOG_LEVEL"):
         Settings.load(env_file=_env_file(tmp_path))
+
+
+def test_ruat_admin_ids_usa_telegram_admin_ids_por_defecto(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("TELEGRAM_ADMIN_IDS", "10,20")
+
+    settings = Settings.load(env_file=_env_file(tmp_path))
+
+    assert settings.ruat_admin_ids == (10, 20)
+
+
+def test_ruat_admin_ids_propios_tienen_prioridad(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("TELEGRAM_ADMIN_IDS", "10,20")
+    monkeypatch.setenv("RUAT_ADMIN_IDS", "30")
+
+    settings = Settings.load(env_file=_env_file(tmp_path))
+
+    assert settings.ruat_admin_ids == (30,)
+
+
+def test_ruat_variables_personalizadas(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("RUAT_ENABLED", "true")
+    monkeypatch.setenv("RUAT_HEADLESS", "true")
+    monkeypatch.setenv("RUAT_TIMEOUT_MS", "45000")
+    monkeypatch.setenv("RUAT_QUERY_URL", "https://ruat/consulta")
+    monkeypatch.setenv("RUAT_PROFILE_DIR", "perfiles/ruat")
+
+    settings = Settings.load(env_file=_env_file(tmp_path))
+
+    assert settings.ruat_enabled is True
+    assert settings.ruat_headless is True
+    assert settings.ruat_timeout_ms == 45_000
+    assert settings.ruat_query_url == "https://ruat/consulta"
+    assert settings.ruat_profile_dir.is_absolute()
+    assert settings.ruat_profile_dir.parts[-2:] == ("perfiles", "ruat")
+
+
+def test_ruat_admin_ids_invalidos(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("RUAT_ADMIN_IDS", "123,abc")
+
+    with pytest.raises(ConfigError, match="RUAT_ADMIN_IDS"):
+        Settings.load(env_file=_env_file(tmp_path))
+
+
+def test_ruat_timeout_invalido(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("RUAT_TIMEOUT_MS", "500")
+
+    with pytest.raises(ConfigError, match="RUAT_TIMEOUT_MS"):
+        Settings.load(env_file=_env_file(tmp_path))
+
+
+def test_ruat_url_invalida(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("RUAT_LOGIN_URL", "policia.ruat.gob.bo/login")
+
+    with pytest.raises(ConfigError, match="RUAT_LOGIN_URL"):
+        Settings.load(env_file=_env_file(tmp_path))
+
+
+def test_ruat_query_url_vacia_es_none(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    _clear_env(monkeypatch)
+    _minimal_env(monkeypatch)
+    monkeypatch.setenv("RUAT_QUERY_URL", "   ")
+
+    settings = Settings.load(env_file=_env_file(tmp_path))
+
+    assert settings.ruat_query_url is None

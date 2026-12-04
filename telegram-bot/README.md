@@ -1,7 +1,9 @@
 # Bot de Telegram — Consulta de Personas
 
 Aplicación Python independiente que consulta el directorio de personas de la API
-Laravel mediante long polling de Telegram y `httpx.AsyncClient`.
+Laravel mediante long polling de Telegram y `httpx.AsyncClient`. Incluye un
+módulo opcional de consulta vehicular RUAT con Playwright y Firefox Nightly,
+donde el login y el CAPTCHA se resuelven manualmente.
 
 > El enunciado original menciona `telegram-boot/`; el directorio confirmado para
 > este proyecto es **`telegram-bot/`**. El bot vive aquí y solo requirió ampliar
@@ -17,6 +19,8 @@ Laravel mediante long polling de Telegram y `httpx.AsyncClient`.
 - Un token Sanctum exclusivo del bot con la ability `telegram:search`.
 - El ID de Telegram del usuario autorizado registrado en la tabla
   `telegram_usuarios_autorizados` con `activo = true`.
+- Para el módulo RUAT: Playwright con **Firefox Nightly** instalado
+  (`playwright install firefox`) y una pantalla disponible para el login manual.
 
 ## 2. Instalación de Python
 
@@ -59,12 +63,22 @@ Dependencias de producción:
 - `python-telegram-bot`
 - `httpx`
 - `python-dotenv`
+- `playwright` (Firefox Nightly para el módulo RUAT)
 
 Para desarrollo y pruebas:
 
 ```powershell
 pip install -r requirements-dev.txt
 ```
+
+Después de instalar Playwright, descarga el navegador:
+
+```powershell
+python -m playwright install firefox
+```
+
+> El módulo RUAT usa exclusivamente Firefox. No usa Chromium, Google Chrome ni
+> automatiza el CAPTCHA: el usuario inicia sesión manualmente en la ventana.
 
 ## 5. Configuración de `.env`
 
@@ -87,6 +101,18 @@ Variables:
 | `TELEGRAM_WEBHOOK_SECRET` | Si HMAC | Secreto compartido con Laravel |
 | `API_TIMEOUT` | No | Timeout HTTP en segundos (`15` por defecto) |
 | `LOG_LEVEL` | No | `DEBUG`, `INFO`, `WARNING`, `ERROR` o `CRITICAL` |
+| `RUAT_ENABLED` | No | Habilita el módulo vehicular (`false` por defecto) |
+| `RUAT_ADMIN_IDS` | No | IDs autorizados para RUAT; si está vacío usa `TELEGRAM_ADMIN_IDS` |
+| `RUAT_PROFILE_DIR` | No | Perfil persistente de Firefox (`storage/ruat-profile`) |
+| `RUAT_HEADLESS` | No | Debe permanecer `false` para ver el CAPTCHA |
+| `RUAT_TIMEOUT_MS` | No | Timeout de navegación en milisegundos (`20000`) |
+| `RUAT_LOGIN_URL` | No | Pantalla de autenticación del RUAT |
+| `RUAT_MENU_URL` | No | Menú principal del RUAT |
+| `RUAT_QUERY_URL` | No | URL directa del formulario si el menú cambia |
+| `RUAT_QUERY_LINK_TEXT` | No | Texto del enlace de consulta en el menú |
+| `RUAT_RESULT_HEADING` | No | Texto del encabezado del resultado |
+| `RUAT_PLATE_SELECTOR` | No | Selectores CSS del campo de placa |
+| `RUAT_SUBMIT_SELECTOR` | No | Selectores CSS del botón de consulta |
 
 El archivo `.env` está ignorado por Git. Nunca subas tokens reales al
 repositorio ni los escribas en el código.
@@ -176,6 +202,10 @@ Comandos disponibles:
 | `/help` | Ayuda de uso |
 | `/id` | Muestra el ID de Telegram del remitente |
 | Texto libre | Busca por CI, nombre o apellido |
+| `/ruat` | Ayuda del módulo vehicular RUAT |
+| `/ruat_login` | Abre Firefox para iniciar sesión manualmente |
+| `/ruat_estado` | Comprueba si la sesión RUAT sigue activa |
+| `/vehiculo PLACA` | Consulta los datos de un vehículo |
 
 ### Flujo de resultados
 
@@ -187,6 +217,45 @@ Comandos disponibles:
 3. Si hay varias páginas aparecen los botones `‹ Anterior` y `Siguiente ›`.
 4. La lista y sus botones caducan a los **15 minutos**. Una búsqueda nueva
    invalida los botones de la búsqueda anterior.
+
+### Consulta vehicular RUAT
+
+El módulo RUAT es opcional y usa Playwright con un contexto persistente de
+Firefox. **No guarda usuario ni contraseña** y **no resuelve el CAPTCHA**: abre
+la pantalla de login para que una persona lo haga manualmente.
+
+Activación mínima en `.env`:
+
+```dotenv
+RUAT_ENABLED=true
+# Si TELEGRAM_ADMIN_IDS ya contiene tu ID, puedes omitir esta línea.
+RUAT_ADMIN_IDS=123456789
+```
+
+Flujo:
+
+1. Ejecuta `/ruat_login`. Se abre Firefox en la pantalla de autenticación.
+2. Ingresa usuario, contraseña y CAPTCHA manualmente en esa ventana.
+3. Ejecuta `/ruat_estado` para confirmar que la sesión quedó activa.
+4. Ejecuta `/vehiculo 1234ABC` y espera la ficha del vehículo.
+5. La sesión vive en `storage/ruat-profile/`; mientras no expire puedes hacer
+   varias consultas sin volver a autenticarte.
+
+El bot mantiene **una sola ventana de Firefox** y serializa las consultas con un
+lock para evitar que dos usuarios usen la misma página a la vez. Solo los IDs de
+`RUAT_ADMIN_IDS` (o `TELEGRAM_ADMIN_IDS` si aquella está vacía) pueden usar el
+módulo.
+
+Si el menú del RUAT cambia y no se encuentra el enlace de consulta:
+
+1. Abre el formulario manualmente y copia su URL en `RUAT_QUERY_URL`.
+2. Ajusta `RUAT_PLATE_SELECTOR` y `RUAT_SUBMIT_SELECTOR` con los selectores CSS
+   reales del formulario.
+3. Reinicia el bot.
+
+Los scripts `sesion_ruat.py`, `prueba_firefox.py` y
+`automation/resultados.py` se conservan como herramientas manuales de
+diagnóstico. El bot no depende de ellos.
 
 También puedes iniciar el módulo directamente:
 
@@ -202,11 +271,13 @@ cd E:\progra\backend_personas\telegram-bot
 python -m pytest -q
 ```
 
-Las pruebas usan `httpx.MockTransport`; no necesitan Laravel ni Telegram en
-ejecución. Cubren configuración, validación de consultas, formateo de listas y
-fichas, teclados inline, paginación, vencimiento de la lista, respuestas sin
-coincidencias, `401`, `403`, `422`, `429`, `500`, timeout, error de conexión y
-JSON inesperado.
+Las pruebas usan `httpx.MockTransport` y dobles de Playwright; no necesitan
+Laravel, Telegram ni Firefox en ejecución. Cubren configuración, validación de
+consultas, formateo de listas y fichas, teclados inline, paginación, vencimiento
+de la lista, respuestas sin coincidencias, `401`, `403`, `422`, `429`, `500`,
+timeout, error de conexión, JSON inesperado, extracción de tablas del RUAT,
+detección de login/sesión vencida, navegación simulada y comandos del módulo
+vehicular.
 
 ## 11. Solución de errores frecuentes
 
@@ -226,6 +297,12 @@ JSON inesperado.
 | Los botones no responden | `allowed_updates` sin `callback_query` | Usa la versión actual del bot y reinícialo |
 | `ModuleNotFoundError: bot` | Ejecución desde otra carpeta | Ejecuta desde `telegram-bot/` con el venv activo |
 | Acentos o HTML raros | Datos con `<`, `>` o `&` | El bot ya escapa HTML; revisa el dato en la API |
+| `El módulo ... RUAT está deshabilitado` | `RUAT_ENABLED=false` | Actívalo en `.env` y reinicia |
+| `No hay administradores RUAT` | Allowlist vacía | Define `RUAT_ADMIN_IDS` o `TELEGRAM_ADMIN_IDS` |
+| `No se pudo iniciar Firefox` | Falta Firefox o el perfil está en uso | Ejecuta `playwright install firefox` y cierra otras ventanas del perfil |
+| `No hay una sesión activa del RUAT` | Login no realizado o expiró | Ejecuta `/ruat_login` y resuelve el CAPTCHA |
+| `No se encontró el enlace de consulta` | Cambió el menú del RUAT | Configura `RUAT_QUERY_URL` o ajusta el texto/selectores |
+| Consulta RUAT con timeout | RUAT lento o página colgada | Aumenta `RUAT_TIMEOUT_MS` y revisa `/ruat_estado` |
 
 ## 12. Ejecutar Laravel y Telegram simultáneamente
 
@@ -318,6 +395,18 @@ php artisan config:clear
 
 ```text
 telegram-bot/
+├── automation/
+│   ├── __init__.py
+│   ├── resultados.py            # extracción manual de referencia
+│   └── ruat/
+│       ├── __init__.py
+│       ├── browser.py           # Firefox persistente
+│       ├── client.py            # navegación y consulta
+│       ├── config.py            # URLs, selectores y timeouts
+│       ├── exceptions.py
+│       ├── extraction.py        # parser de tablas del RUAT
+│       ├── models.py
+│       └── session.py           # lock y ciclo de vida
 ├── bot/
 │   ├── __init__.py
 │   ├── main.py
@@ -330,14 +419,18 @@ telegram-bot/
 │   │   ├── start.py
 │   │   ├── search.py
 │   │   ├── details.py
-│   │   └── help.py
+│   │   ├── help.py
+│   │   └── ruat.py
 │   ├── keyboards/
 │   │   ├── __init__.py
 │   │   └── menus.py
 │   └── utils/
 │       ├── __init__.py
 │       ├── formatters.py
+│       ├── ruat_formatters.py
 │       └── state.py
+├── storage/
+│   └── ruat-profile/            # ignorado por Git
 ├── tests/
 │   ├── __init__.py
 │   ├── test_config.py
@@ -345,7 +438,11 @@ telegram-bot/
 │   ├── test_keyboards.py
 │   ├── test_details.py
 │   ├── test_search.py
-│   └── test_api.py
+│   ├── test_api.py
+│   ├── test_ruat_extraction.py
+│   ├── test_ruat_client.py
+│   ├── test_ruat_formatters.py
+│   └── test_ruat_handlers.py
 ├── .env
 ├── .env.example
 ├── .gitignore
@@ -355,6 +452,8 @@ telegram-bot/
 ├── pytest.ini
 ├── requirements.txt
 ├── requirements-dev.txt
+├── sesion_ruat.py               # diagnóstico manual de login
+├── prueba_firefox.py            # diagnóstico manual de Firefox
 └── run.py
 ```
 
@@ -362,13 +461,18 @@ telegram-bot/
 
 - `.env` y `venv/` están ignorados por Git.
 - El token de BotFather y el token Sanctum son secretos distintos.
-- No se registran tokens, secretos, consultas ni nombres en los logs.
-- El bot no guarda información personal en archivos locales.
+- No se registran tokens, secretos, consultas, placas ni nombres en los logs.
+- El bot no guarda resultados personales ni vehiculares en archivos locales.
+- El perfil `storage/ruat-profile/` contiene cookies de sesión del RUAT; está
+  ignorado por Git y no debe compartirse ni copiarse a otros equipos.
+- El módulo RUAT no almacena usuario, contraseña ni respuestas del CAPTCHA.
+- Solo los IDs de `RUAT_ADMIN_IDS` (o `TELEGRAM_ADMIN_IDS` como respaldo) pueden
+  usar los comandos del RUAT.
 - La lista activa vive solo en memoria (`context.user_data`) y caduca a los
   15 minutos; al reiniciar el bot desaparece.
 - El `callback_data` de los botones contiene solo un token aleatorio, el número
   de página y el índice; nunca nombres, CI ni otros datos personales.
-- La autorización definitiva siempre la realiza Laravel.
-- No existen comandos administrativos expuestos por Telegram.
+- La autorización definitiva de personas siempre la realiza Laravel.
+- Los comandos RUAT están restringidos localmente a la allowlist de administradores.
 - Rota el token Sanctum periódicamente y revoca el que ya no se use.
 - El token real que aparece en `app.http` del proyecto Laravel debe rotarse.

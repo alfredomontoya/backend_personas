@@ -20,9 +20,15 @@ from bot.handlers import (
     handle_result_callback,
     help_command,
     id_command,
+    ruat_command,
+    ruat_estado,
+    ruat_login,
     search,
     start,
+    vehiculo,
 )
+from automation.ruat.config import RuatSettings
+from automation.ruat.session import RuatSessionManager
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +51,11 @@ def configure_logging(level: str) -> None:
 
 
 async def _post_shutdown(application: Application) -> None:
-    """Cierra el cliente HTTP reutilizable al detener el bot."""
+    """Cierra los recursos reutilizables al detener el bot."""
+
+    ruat = application.bot_data.get("ruat")
+    if isinstance(ruat, RuatSessionManager):
+        await ruat.close()
 
     api = application.bot_data.get("api")
     if isinstance(api, PersonasAPI):
@@ -63,6 +73,21 @@ def build_application(settings: Settings) -> Application:
         webhook_secret=settings.webhook_secret,
     )
 
+    ruat = RuatSessionManager(
+        RuatSettings(
+            profile_dir=settings.ruat_profile_dir,
+            headless=settings.ruat_headless,
+            timeout_ms=settings.ruat_timeout_ms,
+            login_url=settings.ruat_login_url,
+            menu_url=settings.ruat_menu_url,
+            query_url=settings.ruat_query_url,
+            query_link_text=settings.ruat_query_link_text,
+            result_heading=settings.ruat_result_heading,
+            plate_selector=settings.ruat_plate_selector,
+            submit_selector=settings.ruat_submit_selector,
+        )
+    )
+
     application = (
         ApplicationBuilder()
         .token(settings.telegram_bot_token)
@@ -72,10 +97,15 @@ def build_application(settings: Settings) -> Application:
 
     application.bot_data["settings"] = settings
     application.bot_data["api"] = api
+    application.bot_data["ruat"] = ruat
 
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", help_command))
     application.add_handler(CommandHandler("id", id_command))
+    application.add_handler(CommandHandler("ruat", ruat_command))
+    application.add_handler(CommandHandler("ruat_login", ruat_login))
+    application.add_handler(CommandHandler("ruat_estado", ruat_estado))
+    application.add_handler(CommandHandler("vehiculo", vehiculo))
     application.add_handler(
         CallbackQueryHandler(handle_result_callback, pattern=r"^[dl]:")
     )

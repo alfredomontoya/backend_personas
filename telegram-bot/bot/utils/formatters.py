@@ -37,7 +37,14 @@ HELP_TEXT = (
     "/help — Esta ayuda\n"
     "/id — Muestra tu ID de Telegram\n\n"
     "Se muestran hasta 5 coincidencias por página. Toca una persona para ver "
-    "su ficha completa; usa los botones para cambiar de página."
+    "su ficha completa; usa los botones para cambiar de página.\n\n"
+    "<b>Consulta vehicular RUAT</b>\n"
+    "/ruat — Ayuda del módulo vehicular\n"
+    "/ruat_login — Abre Firefox para iniciar sesión manualmente\n"
+    "/ruat_estado — Comprueba la sesión RUAT\n"
+    "/vehiculo PLACA — Consulta un vehículo\n\n"
+    "El módulo RUAT solo está disponible para administradores y requiere "
+    "que el CAPTCHA se resuelva manualmente en Firefox."
 )
 
 
