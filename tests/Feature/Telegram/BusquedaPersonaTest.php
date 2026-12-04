@@ -138,13 +138,31 @@ class BusquedaPersonaTest extends TestCase
             ->assertJsonPath('data.0.id', $activa->id);
     }
 
-    public function test_no_expone_fecha_de_nacimiento(): void
+    public function test_expone_los_datos_completos_de_la_ficha(): void
     {
-        $this->persona(['ci' => '1212121', 'nombre' => 'ALFREDO MONTOYA']);
+        $this->persona([
+            'ci' => '1212121',
+            'ci_complemento' => '1A',
+            'nombre' => 'ALFREDO MONTOYA',
+            'fecha_nacimiento' => '1985-03-15',
+            'activo' => true,
+        ]);
 
         $response = $this->buscar(['q' => 'montoya'])->assertOk();
 
-        $this->assertArrayNotHasKey('fecha_nacimiento', $response->json('data.0'));
+        $response
+            ->assertJsonPath('data.0.ci_complemento', '1A')
+            ->assertJsonPath('data.0.fecha_nacimiento', '1985-03-15')
+            ->assertJsonPath('data.0.activo', true)
+            ->assertJsonStructure([
+                'data' => [[
+                    'created_at',
+                    'updated_at',
+                ]],
+            ]);
+
+        $this->assertNotNull($response->json('data.0.created_at'));
+        $this->assertNotNull($response->json('data.0.updated_at'));
     }
 
     public function test_sin_resultados_devuelve_lista_vacia(): void
